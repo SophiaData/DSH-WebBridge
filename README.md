@@ -70,6 +70,12 @@ macOS 桌面版也可以使用安装包自带的 DSH runtime：
 
 安装后可以在 DSH「设置 → ChatGPT 网页版」中查看。
 
+### 独立 MCP 宿主
+
+安装包依赖后，在源码或解包目录运行 `node standalone.mjs`。独立宿主默认监听本机 `127.0.0.1:17877`，提供网页会话的 MCP 工具。DSH 工具转发和 OpenAI Secure MCP Tunnel 配置由 DSH 插件提供。
+
+使用 `WEBBRIDGE_PROFILE_DIR` 指定 WebBridge 专用的 Chrome 用户数据目录。默认使用 `~/.dsh/webbridge/chrome-profile`，请在该目录对应的浏览器会话中登录。若要切换到独立宿主并复用同一个 WebBridge 配置目录，先结束正在使用该目录的 DSH WebBridge 实例。只需释放默认 MCP 端口时，可调用 `webbridge_mcp action=stop`，再用 `action=start` 恢复监听。
+
 ## ChatGPT 配置
 
 首次使用时：
