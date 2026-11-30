@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { BridgeError } from './envelope.js'
 import { buildFingerprintScript, buildUaMetadata, buildUserAgent, defaultFingerprint } from './browser-fingerprint.js'
 import { BrowserDiagnostics, diagnosticText, diagnosticUrl } from './browser-diagnostics.js'
+import { validateBrowserProfileDir } from './browser-compat.js'
 
 const DEFAULT_SESSION = '__webbridge_default__'
 const STOP_SELECTOR = 'button[data-testid="stop-button"],button[aria-label="停止"],button[aria-label="停止生成"],button[aria-label="停止流式传输"],button[aria-label="Stop"],button[aria-label="Stop generating"],button[aria-label="Stop streaming"]'
@@ -165,7 +166,8 @@ export class BrowserDriver {
     if (this.context && this.context.browser()?.isConnected()) return this.context
     if (this.contextPromise) return this.contextPromise
     this.contextPromise = (async () => {
-      await mkdir(this.profileDir, { recursive: true })
+      const profileDir = validateBrowserProfileDir(this.profileDir)
+      await mkdir(profileDir, { recursive: true })
       await this.ensureBundledExtension()
       const executablePath = this.executablePath
       if (!executablePath) throw new BridgeError('chrome-not-found', '找不到 Chrome，请安装 Google Chrome 或设置 browserExecutablePath。')
@@ -176,7 +178,7 @@ export class BrowserDriver {
       const timezone = this.settings.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
       const args = [
         '--disable-blink-features=AutomationControlled', '--no-first-run', '--no-default-browser-check',
-        '--disable-infobars', '--disable-dev-shm-usage', '--ignore-certificate-errors',
+        '--disable-infobars', '--disable-dev-shm-usage',
       ]
       // Branded Google Chrome >= 136 ignores --load-extension, so there the
       // extension only runs after the one-time manual install described in
@@ -188,10 +190,10 @@ export class BrowserDriver {
         args.push(`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`)
       }
       const headed = forceHeaded || this.debugMode
-      this.context = await chromium.launchPersistentContext(this.profileDir, {
+      this.context = await chromium.launchPersistentContext(profileDir, {
         headless: !headed, executablePath, viewport: { width: 1440, height: 900 },
         acceptDownloads: true, locale, ...(timezone ? { timezoneId: timezone } : {}),
-        ignoreHTTPSErrors: true, args,
+        args,
         // Playwright passes --disable-extensions by default, which would also
         // kill the extension installed into this WebBridge-owned profile.
         // Drop only that one switch; nothing else in this profile depends on it.
@@ -210,7 +212,7 @@ export class BrowserDriver {
       await context.addInitScript(buildFingerprintScript(fingerprint, userAgent, locale))
       context.on('close', () => { if (this.context === context) this.context = null })
       this.lastMode = { headed, at: Date.now() }
-      this.log(`[webbridge] native Chrome started mode=${headed ? 'headed' : 'headless'} profile=${this.profileDir}`)
+      this.log(`[webbridge] native Chrome started mode=${headed ? 'headed' : 'headless'} profile=${profileDir}`)
       return context
     })().finally(() => { this.contextPromise = null })
     return this.contextPromise

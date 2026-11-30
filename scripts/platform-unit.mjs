@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, access, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, access, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SecretVault, keychain } from '../src/vault.js'
 import { macSystemProxy, tunnelCommand } from '../src/tunnel.js'
 import { runtimeFiles, macRuntimeArchive } from './prepare-tunnel-runtime.mjs'
+import { validateBrowserProfileDir } from '../src/browser-compat.js'
 import { detectChromeVersion } from '../src/driver.js'
 import { currentPlatform } from '../src/browser-fingerprint.js'
 import { resolveSettings, SITE_PRESETS, visibleSites } from '../src/config.js'
@@ -88,4 +89,52 @@ test('site visibility defaults to ChatGPT and Gemini; other sites stay opt-in', 
   const reopened = resolveSettings({ sites: { visible: ['chatgpt', 'bigmodel', 'no-such-site'] } })
   assert.deepEqual(visibleSites(reopened), ['chatgpt', 'bigmodel'])
   assert.deepEqual(visibleSites(resolveSettings({ sites: { visible: [] } })), ['chatgpt'])
+})
+
+test('Browser release safety: reject default user data across platforms', () => {
+  const cases = [
+    ['win32', 'C:/Users/Example', {}, 'c:\\users\\example\\APPDATA\\LOCAL\\google\\chrome\\USER DATA\\'],
+    ['win32', 'C:/Users/Example', { LOCALAPPDATA: 'D:/Local' }, 'D:/LOCAL/Google/Chrome/User Data/Default'],
+    ['darwin', '/Users/example', {}, '/Users/example/Library/Application Support/Google/Chrome'],
+    ['linux', '/home/example', {}, '/home/example/.config/google-chrome'],
+    ['linux', '/home/example', { XDG_CONFIG_HOME: '/config' }, '/config/google-chrome'],
+    ['linux', '/home/example', { CHROME_CONFIG_HOME: '/chrome', XDG_CONFIG_HOME: '/config' }, '/chrome/google-chrome'],
+    ['linux', '/home/example', { XDG_CONFIG_HOME: '/config' }, '/config/chromium'],
+  ]
+  for (const [platform, homeDir, env, directory] of cases) {
+    assert.throws(() => validateBrowserProfileDir(directory, { platform, homeDir, env, realpath: null }), {
+      code: 'unsafe-browser-profile', message: /设置为独立目录/,
+    })
+  }
+})
+
+test('Browser release safety: retain the isolated default and custom directories', () => {
+  const linux = { platform: 'linux', homeDir: '/home/example', env: {}, realpath: null }
+  const defaultDir = '/home/example/.dsh/webbridge/chrome-profile'
+  assert.equal(validateBrowserProfileDir(defaultDir, linux), defaultDir)
+  assert.equal(validateBrowserProfileDir('/workspace/../separate/profile/', linux), '/separate/profile')
+  const windows = { platform: 'win32', homeDir: 'C:/Users/Example', env: {}, realpath: null }
+  const customDir = 'C:\\Users\\Example\\AppData\\Local\\Google\\Chrome\\User Data - WebBridge'
+  assert.equal(validateBrowserProfileDir(customDir, windows), customDir)
+})
+
+test('Browser release safety: reject an alias into the default data directory', () => {
+  const daily = '/home/example/.config/google-chrome'
+  const alias = '/custom/profile-link'
+  const options = {
+    platform: 'linux', homeDir: '/home/example', env: {},
+    realpath(path) {
+      if (path === daily || path === alias) return daily
+      throw Object.assign(new Error('missing test path'), { code: 'ENOENT' })
+    },
+  }
+  assert.throws(() => validateBrowserProfileDir(alias, options), { code: 'unsafe-browser-profile' })
+  assert.throws(() => validateBrowserProfileDir(`${alias}/new-subdirectory`, options), { code: 'unsafe-browser-profile' })
+})
+
+test('Browser release safety: the driver validates before mkdir and keeps default TLS checks', async () => {
+  const source = await readFile(new URL('../src/driver.js', import.meta.url), 'utf8')
+  assert.match(source, /const profileDir = validateBrowserProfileDir\(this\.profileDir\)\s+await mkdir\(profileDir,/)
+  assert.match(source, /chromium\.launchPersistentContext\(profileDir,/)
+  assert.doesNotMatch(source, /--ignore-certificate-errors|ignoreHTTPSErrors\s*:\s*true/)
 })

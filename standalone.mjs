@@ -22,6 +22,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import net from 'node:net'
 import { resolveSettings, ensureDirs } from './src/config.js'
+import { validateBrowserProfileDir } from './src/browser-compat.js'
 import { BrowserDriver } from './src/driver.js'
 import { ChatSession } from './src/session.js'
 import { createOps } from './src/ops.js'
@@ -95,13 +96,9 @@ async function main() {
     settings.browserProfileDir = join(homeOverride, 'chrome-profile')
     settings.adapterDir = join(homeOverride, 'adapters')
   }
-  // 复用日常 Chrome 的 User Data（可选）：App-Bound 加密只有同一个 Chrome
-  // 应用同一目录才能解开，因此共享登录态的唯一方式是直接指向用户目录。
-  // 代价：日常 Chrome 必须先全部关闭（profile 独占锁）。
+  // 覆盖路径应指向供 WebBridge 独占的浏览器配置目录。
   const profileOverride = String(process.env.WEBBRIDGE_PROFILE_DIR || '').trim()
-  if (profileOverride) {
-    settings.browserProfileDir = profileOverride
-  }
+  settings.browserProfileDir = validateBrowserProfileDir(profileOverride || settings.browserProfileDir)
   ensureDirs(settings)
 
   const driver = new BrowserDriver(settings, log)
@@ -129,15 +126,16 @@ async function main() {
     log,
     toolScope: null,
     contextStore: null,
+    disabledLocalTools: ['webbridge_tunnel'],
   })
 
   const status = await bridge.start()
-  log(`MCP 端点已就绪: ${status.url} (version=${VERSION}, mode=standalone, port=${settings.mcp.port})`)
-  log('可用工具: webbridge_ask / send / read / status / open / models / adapter / browser / debug_mode / tunnel')
+  log(`MCP 端点已就绪: ${status.url} (version=${VERSION}, mode=standalone)`)
+  log(`MCP 工具: ${bridge.catalog().map(({ name }) => name).join(' / ')}`)
 
   const shutdown = async (signal) => {
     log(`收到 ${signal}，停止 MCP 端点`)
-    try { await bridge.stop() } catch {}
+    try { await bridge.stopAndDrain() } catch {}
     process.exit(0)
   }
   process.once('SIGINT', () => shutdown('SIGINT'))

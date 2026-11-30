@@ -25,13 +25,20 @@ const MAX_BODY = 4 * 1024 * 1024
  *     still decide 鈥?this server never calls a tool body directly
  */
 export class McpBridge {
-  constructor({ ctx, settings, ops, log, toolScope, contextStore }) {
+  #pending = null
+  #draining = new Map()
+  #paused = false
+  #disposed = false
+  #disabledLocalTools
+
+  constructor({ ctx, settings, ops, log, toolScope, contextStore, disabledLocalTools = [] }) {
     this.ctx = ctx
     this.settings = settings
     this.ops = ops
     this.log = log || (() => {})
     this.toolScope = toolScope ?? null
     this.contextStore = contextStore ?? null
+    this.#disabledLocalTools = new Set(disabledLocalTools)
     this.activity = createActivity(settings, this.log)
     this.server = null
     this.sessions = new Map()
@@ -97,10 +104,15 @@ export class McpBridge {
         },
       })
     }
+    this.definitions = this.definitions.filter(({ name }) => !this.#disabledLocalTools.has(name))
   }
 
   get running() {
-    return Boolean(this.server)
+    return this.server?.listening === true
+  }
+
+  get paused() {
+    return this.#paused
   }
 
   catalog(sessionId) { return this.#toolList(sessionId) }
@@ -111,36 +123,34 @@ export class McpBridge {
     return `http://127.0.0.1:${this.port}/mcp`
   }
 
-  async start() {
-    if (this.server) return this.status()
-    this.port = this.settings.mcp?.port === 0 ? 0 : Number(this.settings.mcp?.port) || 17877
-    this.token = this.#ensureToken()
-    this.server = http.createServer((req, res) => {
-      this.#handle(req, res).catch((err) => {
-        this.#json(res, 500, { jsonrpc: '2.0', id: null, error: { code: -32603, message: err.message } })
-      })
-    })
-    await new Promise((resolve, reject) => {
-      this.server.once('error', reject)
-      this.server.listen(this.port, '127.0.0.1', resolve)
-    })
-    this.port = this.server.address().port
-    this.log(`[webbridge] MCP listening on ${this.loopbackUrl}`)
-    this.activity.emit('mcp.listening', 'MCP 服务已开始监听本机请求', { port: this.port })
-    return this.status()
+  start({ manual = false } = {}) {
+    if (manual && !this.#disposed) this.#paused = false
+    if (this.paused) return Promise.reject(this.#startBlocked())
+    if (!this.#pending && this.running) return Promise.resolve(this.status())
+    return this.#transition('start', () => this.#listen())
   }
 
-  async stop() {
-    if (!this.server) return { running: false }
-    await new Promise((resolve) => this.server.close(resolve))
-    this.server = null
-    this.activity.emit('mcp.stopped', 'MCP 服务已停止监听')
-    return { running: false }
+  stop({ manual = false } = {}) {
+    if (manual) this.#paused = true
+    if (!this.#pending && !this.server) return Promise.resolve({ running: false })
+    return this.#transition('stop', () => this.#close())
+  }
+
+  async stopAndDrain() {
+    await this.stop({ manual: true })
+    await Promise.all(this.#draining.values())
+  }
+
+  dispose() {
+    this.#disposed = true
+    for (const server of this.#draining.keys()) server.closeAllConnections()
+    return this.stop({ manual: true })
   }
 
   status() {
     return {
-      running: Boolean(this.server),
+      running: this.running,
+      paused: this.paused,
       url: this.loopbackUrl,
       tokenHint: this.token ? `${this.token.slice(0, 4)}鈥?{this.token.slice(-4)}` : '',
       tokenFile: this.#tokenFile(),
@@ -168,6 +178,81 @@ export class McpBridge {
   }
 
   // ------------------------------------------------------------- internals --
+
+  #startBlocked() {
+    if (this.#disposed) return new BridgeError('mcp-disposed', 'The MCP bridge has been disposed.')
+    return new BridgeError('mcp-paused', 'The MCP bridge is paused. Use webbridge_mcp start to resume it.')
+  }
+
+  #transition(kind, run) {
+    const pending = this.#pending
+    if (pending?.kind === kind) return pending.promise
+    // An opposite request runs after the preceding attempt, even if it failed.
+    const operation = {
+      kind,
+      promise: (pending?.promise ?? Promise.resolve()).then(run, run).finally(() => {
+        if (this.#pending === operation) this.#pending = null
+      }),
+    }
+    this.#pending = operation
+    return operation.promise
+  }
+
+  async #listen() {
+    if (this.paused) throw this.#startBlocked()
+    const port = this.settings.mcp?.port === 0 ? 0 : Number(this.settings.mcp?.port) || 17877
+    const token = this.#ensureToken()
+    const server = http.createServer((req, res) => {
+      if (!server.listening) {
+        res.writeHead(503, { connection: 'close' }).end()
+        return
+      }
+      this.#handle(req, res).catch((err) => {
+        this.#json(res, 500, { jsonrpc: '2.0', id: null, error: { code: -32603, message: err.message } })
+      })
+    })
+    this.server = server
+    try {
+      await new Promise((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(port, '127.0.0.1', () => {
+          server.off('error', reject)
+          server.on('error', error => this.log(`[webbridge] MCP server error: ${error.message}`))
+          resolve()
+        })
+      })
+    } catch (error) {
+      this.server = null
+      throw error
+    }
+    if (this.paused) {
+      this.#close()
+      throw this.#startBlocked()
+    }
+    this.port = server.address().port
+    this.token = token
+    this.log(`[webbridge] MCP listening on ${this.loopbackUrl}`)
+    this.activity.emit('mcp.listening', 'MCP 服务已开始监听本机请求', { port: this.port })
+    return this.status()
+  }
+
+  #close() {
+    const server = this.server
+    if (!server) return { running: false }
+    // A stop call over this listener must be able to send its own response while it drains.
+    const drained = new Promise(resolve => {
+      server.close(() => {
+        this.#draining.delete(server)
+        resolve()
+      })
+    })
+    this.#draining.set(server, drained)
+    server.closeIdleConnections()
+    this.server = null
+    if (this.#disposed) server.closeAllConnections()
+    this.activity.emit('mcp.stopped', 'MCP 服务已停止监听')
+    return { running: false }
+  }
 
   #tokenFile() {
     return join(this.settings.stateDir, 'mcp-token.key')
@@ -554,7 +639,7 @@ export class McpBridge {
     if (!Array.isArray(allow) || allow.length === 0) return []
     let schemas = []
     try {
-      schemas = (this.toolScope ? this.toolScope.schemas(sessionId) : this.ctx.tools.schemas()) || []
+      schemas = (this.toolScope ? this.toolScope.schemas(sessionId) : this.ctx?.tools?.schemas?.()) || []
     } catch (err) {
       this.log(`[webbridge] tool schema lookup failed: ${err.message}`)
       return []
@@ -572,7 +657,7 @@ export class McpBridge {
     return schemas
       .filter((schema) => {
         const name = schema.name
-        if (excludes.some((rule) => matches(rule, name))) return false
+        if (this.#disabledLocalTools.has(name) || excludes.some((rule) => matches(rule, name))) return false
         return includes.some((rule) => matches(rule, name))
       })
   }
@@ -660,6 +745,9 @@ export class McpBridge {
       return result
     }
     try {
+      if (this.#disabledLocalTools.has(name)) {
+        throw new BridgeError('tool-not-allowed', `Tool "${name}" is unavailable in this MCP host`)
+      }
       if (name === CONTEXT_TOOL_NAME && typeof args.context_id === 'string') {
         routeContextId = args.context_id
         routedSessionId = this.#bindContextSession(mcpSessionId, routeContextId)

@@ -339,15 +339,19 @@ export function apply(ctx, config = {}) {
         description:
           'Start, stop or inspect the local MCP endpoint that lets a web-hosted model call these tools and allowlisted DSH tools. The endpoint is loopback-only and requires a bearer token.',
         parameters: {
-          action: { type: 'string', required: true, description: 'One of: start, stop, status.' },
+          action: { type: 'string', required: true, description: 'start resumes the listener, stop pauses it for this plugin activation, and status reports its current state.' },
         },
         output: OUTPUT,
         async execute(args, exec) {
           return invoke('webbridge_mcp', args, exec, async () => {
             const action = String(args.action || 'status')
-            if (action === 'start') return { action, ...(await bridge.start()) }
-            if (action === 'stop') return { action, ...(await bridge.stop()) }
-            return { action: 'status', ...bridge.status() }
+            if (action !== 'start' && action !== 'stop') return { action: 'status', ...bridge.status() }
+            try {
+              const status = action === 'start' ? await bridge.start({ manual: true }) : await bridge.stop({ manual: true })
+              return { action, ...status }
+            } finally {
+              writeActivation({ settings, ctx, driver, bridge, toolScope })
+            }
           })
         },
       }),
@@ -390,9 +394,7 @@ export function apply(ctx, config = {}) {
 
   // Stop the listener when the plugin unloads; a half-dead endpoint is worse
   // than none because the user cannot tell whether it is reachable.
-  ctx.effect(() => () => {
-    bridge.stop().catch(() => {})
-  })
+  ctx.effect(() => () => bridge.dispose().catch(err => log(`[webbridge] MCP stop failed (disposal): ${err.message}`)))
 
   const activation = writeActivation({ settings, ctx, driver, bridge, toolScope })
   log(`[webbridge] activated v${VERSION}: registry=${activation.registry?.count ?? '?'} driver=${driver.available}`)
@@ -470,20 +472,19 @@ export function apply(ctx, config = {}) {
   // never-started listener must not require the user to do anything.
   if (settings.mcp?.enabled) {
     const ensureBridge = async (reason) => {
-      if (bridge.running) return
+      if (bridge.running || bridge.paused) return
       try {
         await bridge.start()
+        if (!bridge.running || bridge.paused) return
         log(`[webbridge] MCP listening (${reason})`)
         writeActivation({ settings, ctx, driver, bridge, toolScope })
       } catch (err) {
-        log(`[webbridge] MCP start failed (${reason}): ${err.message}`)
+        if (!bridge.paused) log(`[webbridge] MCP start failed (${reason}): ${err.message}`)
       }
     }
     ensureBridge('activation')
     ctx.effect(() => {
-      const timer = setInterval(() => {
-        if (!bridge.running) ensureBridge('watchdog')
-      }, 30000)
+      const timer = setInterval(() => ensureBridge('watchdog'), 30000)
       return () => clearInterval(timer)
     })
   }

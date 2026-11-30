@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { McpBridge } from '../src/mcp.js'
 import { createOps } from '../src/ops.js'
 import { createToolScope } from '../src/dsh.js'
@@ -10,6 +15,196 @@ import { dslToJsonSchema } from '../src/tool.js'
 import { createActivity } from '../src/activity.js'
 
 const schema = (name) => ({ name, description: name, parameters: { value: { type: 'string' } } })
+
+function releaseBridge({ port = 0, mcp, ...options } = {}) {
+  return new McpBridge({
+    // This path is an existing file, so directory creation and log appends cannot write to disk.
+    settings: { stateDir: fileURLToPath(import.meta.url), mcp: { port, token: randomUUID(), ...mcp } },
+    ops: {},
+    ...options,
+  })
+}
+
+async function releaseRpc(bridge, method, params) {
+  const response = await fetch(bridge.loopbackUrl, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${bridge.token}`, 'content-type': 'application/json', connection: 'close' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  })
+  assert.equal(response.status, 200)
+  return (await response.json()).result
+}
+
+test('MCP release: a shared bind failure clears state and the port can be retried', async t => {
+  const occupied = createServer().listen(0, '127.0.0.1')
+  await once(occupied, 'listening')
+  t.after(() => occupied.listening && new Promise(resolve => occupied.close(resolve)))
+  const port = occupied.address().port
+  const logs = []
+  const bridge = releaseBridge({ port, log: line => logs.push(line) })
+  t.after(() => bridge.dispose())
+
+  const failed = bridge.start()
+  assert.equal(bridge.start(), failed)
+  await Promise.resolve()
+  assert.equal(bridge.status().running, false)
+  await assert.rejects(failed, { code: 'EADDRINUSE' })
+  assert.equal(bridge.server, null)
+  assert.equal(bridge.running, false)
+  assert.ok(!logs.some(line => line.startsWith('[webbridge] MCP listening')))
+
+  await new Promise(resolve => occupied.close(resolve))
+  const listening = await bridge.start()
+  assert.equal(listening.running, true)
+  assert.equal(bridge.server.listening, true)
+  assert.equal(listening.url, `http://127.0.0.1:${port}/mcp`)
+
+  const lostListener = bridge.server
+  lostListener.emit('error', new Error('temporary accept failure'))
+  assert.ok(logs.some(line => line.includes('MCP server error: temporary accept failure')))
+  assert.equal(bridge.running, true)
+  await new Promise(resolve => lostListener.close(resolve))
+  assert.equal(bridge.status().running, false)
+  assert.equal((await bridge.start()).running, true)
+  assert.notEqual(bridge.server, lostListener)
+})
+
+test('MCP release: stop during startup blocks automatic retry until explicit resume', async t => {
+  const bridge = releaseBridge()
+  t.after(() => bridge.dispose())
+  const starting = bridge.start()
+  await Promise.resolve()
+  assert.ok(bridge.server)
+  const interrupted = assert.rejects(starting, { code: 'mcp-paused' })
+  const stopping = bridge.stop({ manual: true })
+  assert.equal(bridge.stop({ manual: true }), stopping)
+  await interrupted
+  assert.deepEqual(await stopping, { running: false })
+  assert.equal(bridge.status().paused, true)
+  await assert.rejects(bridge.start(), { code: 'mcp-paused' })
+  assert.equal(bridge.server, null)
+
+  const resumed = bridge.start({ manual: true })
+  assert.equal(bridge.start(), resumed)
+  const stopAgain = bridge.stop()
+  const restart = bridge.start()
+  assert.equal(bridge.start(), restart)
+  assert.equal((await resumed).running, true)
+  assert.equal((await stopAgain).running, false)
+  assert.equal((await restart).running, true)
+  assert.equal(bridge.status().paused, false)
+
+  await bridge.stop({ manual: true })
+  await assert.rejects(bridge.start(), { code: 'mcp-paused' })
+  assert.equal((await bridge.start({ manual: true })).running, true)
+})
+
+test('MCP release: disposal closes an accepted connection and blocks late startup', { timeout: 5000 }, async t => {
+  const bridge = releaseBridge()
+  t.after(() => bridge.dispose())
+  await bridge.start()
+  const connected = once(bridge.server, 'connection')
+  const socket = createConnection({ port: bridge.port, host: '127.0.0.1' })
+  t.after(() => socket.destroy())
+  const closed = once(socket, 'close')
+  await connected
+  const disposing = bridge.dispose()
+  assert.equal(bridge.dispose(), disposing)
+  await disposing
+  await closed
+  assert.equal(bridge.running, false)
+  assert.equal(bridge.server, null)
+  await assert.rejects(bridge.start(), { code: 'mcp-disposed' })
+  await assert.rejects(bridge.start({ manual: true }), { code: 'mcp-disposed' })
+})
+
+test('MCP release: an MCP stop call can respond and process shutdown drains admitted requests', { timeout: 5000 }, async t => {
+  let markAdmitted
+  let releaseRequest
+  const admitted = new Promise(resolve => { markAdmitted = resolve })
+  const waiting = new Promise(resolve => { releaseRequest = resolve })
+  const toolScope = {
+    schemas: () => ['webbridge_mcp', 'pending_request'].map(schema),
+    async execute(name) {
+      if (name === 'webbridge_mcp') {
+        const stopped = await bridge.stop({ manual: true })
+        return { ok: true, body: JSON.stringify(stopped) }
+      }
+      markAdmitted()
+      await waiting
+      return { ok: true, body: 'finished' }
+    },
+  }
+  const bridge = releaseBridge({ toolScope, mcp: { allowTools: ['*'] } })
+  t.after(() => bridge.dispose())
+  await bridge.start()
+  const pending = releaseRpc(bridge, 'tools/call', { name: 'pending_request' })
+  let shutdown
+  try {
+    await admitted
+    const stopped = await releaseRpc(bridge, 'tools/call', { name: 'webbridge_mcp' })
+    assert.deepEqual(JSON.parse(stopped.content[0].text), { running: false })
+    assert.equal(bridge.running, false)
+    const probe = createConnection({ port: bridge.port, host: '127.0.0.1' })
+    t.after(() => probe.destroy())
+    await assert.rejects(once(probe, 'connect'), { code: 'ECONNREFUSED' })
+
+    let drained = false
+    shutdown = bridge.stopAndDrain().then(() => { drained = true })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(drained, false)
+  } finally {
+    releaseRequest()
+    assert.equal((await pending).content[0].text, 'finished')
+    await shutdown
+  }
+})
+
+test('MCP release: host exclusions apply to lists and calls while DSH keeps compatible dispatch', async t => {
+  const calls = []
+  const ops = {
+    status: async () => ({ available: true }),
+    tunnel: async () => { calls.push('tunnel'); return { available: true } },
+    browser: async () => { calls.push('browser'); return { available: true } },
+  }
+  const names = ['webbridge_tunnel', 'webbridge_agent', 'registered', 'excluded']
+  const toolScope = {
+    schemas: () => names.map(schema),
+    execute: async name => { calls.push(name); return { ok: true, body: name } },
+  }
+  const mcp = { allowTools: ['*', '!excluded'], exposeAgent: false }
+  const standalone = releaseBridge({ ops, toolScope, mcp, disabledLocalTools: ['webbridge_tunnel'] })
+  t.after(() => standalone.dispose())
+  assert.ok(!standalone.catalog().some(tool => tool.name === 'webbridge_tunnel'))
+  await standalone.start()
+  const list = await releaseRpc(standalone, 'tools/list')
+  assert.ok(!list.tools.some(tool => tool.name === 'webbridge_tunnel'))
+  const unavailable = await releaseRpc(standalone, 'tools/call', { name: 'webbridge_tunnel' })
+  assert.equal(unavailable.isError, true)
+  assert.match(unavailable.content[0].text, /^tool-not-allowed:/)
+  const available = await releaseRpc(standalone, 'tools/call', { name: 'webbridge_status' })
+  assert.deepEqual(JSON.parse(available.content[0].text), { available: true })
+  assert.deepEqual(calls, [])
+  await standalone.dispose()
+
+  const dsh = releaseBridge({ ops, toolScope, mcp })
+  t.after(() => dsh.dispose())
+  await dsh.start()
+  const listed = (await releaseRpc(dsh, 'tools/list')).tools.map(tool => tool.name)
+  assert.ok(listed.includes('webbridge_tunnel'))
+  assert.ok(listed.includes('registered'))
+  for (const name of ['webbridge_browser', 'webbridge_agent', 'excluded']) assert.ok(!listed.includes(name))
+  for (const name of ['webbridge_browser', 'webbridge_tunnel', 'registered']) {
+    const result = await releaseRpc(dsh, 'tools/call', { name })
+    assert.equal(result.isError, undefined)
+  }
+  for (const name of ['webbridge_agent', 'excluded']) {
+    const result = await releaseRpc(dsh, 'tools/call', { name })
+    assert.equal(result.isError, true)
+    assert.match(result.content[0].text, /^tool-not-allowed:/)
+  }
+  assert.deepEqual(calls, ['browser', 'tunnel', 'registered'])
+})
 
 async function fixture(t, { names = ['read', 'write', 'pwsh'], exposeAgent = true, allowTools = ['*'] } = {}) {
   const records = []
