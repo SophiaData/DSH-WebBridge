@@ -50,7 +50,7 @@ export const DEFAULTS = {
     contextWindow: 1000000,
   },
 
-  /** Visible sites: ChatGPT uses native MCP; Gemini uses the bounded text
+  /** Visible sites: ChatGPT uses native MCP; Gemini uses the text
    *  tool protocol and must pass login plus live-page acceptance. Other site
    *  presets remain opt-in through this array. */
   sites: {

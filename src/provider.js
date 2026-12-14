@@ -482,9 +482,8 @@ export class WebChatAdapter {
     if (!prompt.trim() && !nativeContext) {
       throw new BridgeError('empty-message', `[${this.providerId}] No message text remains after removing DSH context reminders.`)
     }
-    const maxChars = Number(this.settings.providers?.maxPromptChars) || (geminiText ? 32000 : 12000)
-    if (prompt.length > maxChars) {
-      if (geminiText) throw new BridgeError('gemini-prompt-too-large', `Gemini 网页输入超过 ${maxChars} 字符；为避免截断工具参数，请缩小本轮输入。`)
+    const maxChars = Number(this.settings.providers?.maxPromptChars) || 12000
+    if (!geminiText && prompt.length > maxChars) {
       const head = prompt.slice(0, Math.floor(maxChars * 0.3))
       const tail = prompt.slice(-Math.floor(maxChars * 0.65))
       prompt = `${head}\n\n[…较早的对话已省略…]\n\n${tail}`
@@ -545,7 +544,7 @@ export class WebChatAdapter {
     const contextBase = contextChanged && previousDelivered ? previousContextReference.context_id : null
     let attachment = null
     // Gemini's composer uses a Quill editor and has no ChatGPT-style context
-    // attachment workflow. Send the bounded, exact tool catalogue as text.
+    // attachment workflow. Send the exact tool catalogue as text.
     const geminiFullContext = geminiText ? [
       flattenMessages(allMessages.filter(message => message.role === 'system')),
       toolContext,
@@ -553,9 +552,7 @@ export class WebChatAdapter {
     ].filter(Boolean).join('\n\n') : ''
     const geminiToolUpdate = geminiText && updateTools ? toolContext : ''
     const composeGemini = background => {
-      const value = [background ? `【DSH 会话上下文与授权工具】\n${background}` : '', prompt].filter(Boolean).join('\n\n')
-      if (value.length > maxChars) throw new BridgeError('gemini-context-too-large', `Gemini 本轮上下文超过 ${maxChars} 字符；请减少工具或新建更短的会话，不能静默截断工具清单。`)
-      return value
+      return [background ? `【DSH 会话上下文与授权工具】\n${background}` : '', prompt].filter(Boolean).join('\n\n')
     }
     if (isMainChat && !nativeContext && !geminiText) {
       const background = [

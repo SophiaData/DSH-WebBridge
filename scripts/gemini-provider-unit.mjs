@@ -39,6 +39,14 @@ function providerFixture(responses, overrides = {}) {
   return { adapter, sent }
 }
 
+test('Gemini accepts prompts larger than the old 32000-character guard', async () => {
+  const { adapter, sent } = providerFixture(['<<<FINAL>>>ok<<<END_FINAL>>>'])
+  const large = 'x'.repeat(32001)
+  await collect(adapter, { sessionId: 'gemini-large-prompt', messages: [user(large)] })
+  assert.equal(sent.length, 1)
+  assert.ok(sent[0].message.includes(large))
+})
+
 test('Gemini is visible by default but absent from the catalog until login is ready', async () => {
   assert.deepEqual(visibleSites(resolveSettings({})), ['chatgpt', 'gemini'])
   const { adapter } = providerFixture(['ok'], { siteAuth: () => 'needs-login' })
