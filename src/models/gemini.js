@@ -60,7 +60,11 @@ const OPEN_MENU_EXPRESSION = `(async () => {
   const visible = el => Boolean(el && (el.offsetWidth || el.offsetHeight));
   const menu = () => Array.from(document.querySelectorAll('[data-test-id="gem-mode-menu"]')).find(el => visible(el) && el.querySelector('[role="menuitemradio"]'));
   if (menu()) return true;
-  const trigger = document.querySelector('${MODE_TRIGGER}');
+  let trigger = document.querySelector('${MODE_TRIGGER}');
+  for (let index = 0; index < 48 && !trigger; index++) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+    trigger = document.querySelector('${MODE_TRIGGER}');
+  }
   if (!trigger) return false;
   trigger.click();
   for (let index = 0; index < 24; index++) {
