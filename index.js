@@ -198,12 +198,28 @@ export function apply(ctx, config = {}) {
   ops.bindSetup?.(setup)
   // Login status drives the model menu: when a site flips to ready (or back),
   // re-ask the registry for that route's catalog so only signed-in web AIs show.
+  let providersReady = false
+  let setupReady = false
+  const refreshRegisteredModels = () => {
+    if (!providersReady || !setupReady) return
+    for (const site of visibleSites(settings)) {
+      try { ctx.emit('llm/models-updated', `webbridge-${site}`) } catch {}
+    }
+  }
   setup.browser.onAuthChanged = site => {
     try { ctx.emit('llm/models-updated', `webbridge-${site}`) } catch {}
   }
   mountSetupService(ctx, setup)
   ctx.effect(() => {
-    setup.initialize().catch(error => log(`[webbridge:setup] ${error.message}`))
+    setup.initialize().then(() => {
+      // setup.initialize() restores persisted auth asynchronously. Providers
+      // may have been registered before that completes, so the first model
+      // catalog lookup can legitimately see `unknown` and return no models.
+      // Re-publish the route catalog after restoration so the DSH picker
+      // reloads signed-in web models without requiring a second login.
+      setupReady = true
+      refreshRegisteredModels()
+    }).catch(error => log(`[webbridge:setup] ${error.message}`))
     return () => setup.dispose()
   })
 
@@ -464,6 +480,8 @@ export function apply(ctx, config = {}) {
           'utf8',
         )
       } catch {}
+      providersReady = true
+      refreshRegisteredModels()
     })
   }
 

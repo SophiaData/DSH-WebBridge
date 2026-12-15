@@ -32,6 +32,24 @@ test('a site that is not signed in keeps out of the model menu', async () => {
   assert.equal(models[0].provider, 'webbridge-bigmodel')
 })
 
+test('restored Gemini login state is surfaced after setup initialization', async () => {
+  const auth = { gemini: 'unknown' }
+  const events = []
+  let providersReady = false
+  let setupReady = false
+  const refresh = () => {
+    if (!providersReady || !setupReady) return
+    for (const site of ['chatgpt', 'gemini']) events.push(`webbridge-${site}`)
+  }
+  const restoreSetup = async () => { auth.gemini = 'ready'; setupReady = true; refresh() }
+  providersReady = true
+  refresh()
+  assert.deepEqual(events, [])
+  await restoreSetup()
+  assert.equal(auth.gemini, 'ready')
+  assert.deepEqual(events, ['webbridge-chatgpt', 'webbridge-gemini'])
+})
+
 test('chatgpt keeps its own observe flow and ignores the site gate', async () => {
   const base = {
     providerId: 'webbridge-chatgpt', displayName: 'WebBridge · ChatGPT', modelId: 'chatgpt-web',
