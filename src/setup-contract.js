@@ -1,4 +1,4 @@
-export const SETUP_PACKAGE = '@local/dsh-webbridge'
+export const SETUP_PACKAGE = '@sophiadata-ai/dsh-webbridge'
 export const SETUP_SERVICE = 'webbridgeSetup'
 const ACTIONS = new Set(['loginChatgpt', 'loginSite', 'setDefaultSite', 'loginConsole', 'save', 'connect', 'reinstall', 'refreshTools', 'refreshModels', 'disconnect', 'setDebugMode'])
 

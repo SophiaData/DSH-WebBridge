@@ -1,5 +1,5 @@
-window.__ModuleLoader__.load({ id: "@local/dsh-webbridge", factory: (require) => {
-const SETUP_PACKAGE = '@local/dsh-webbridge'
+window.__ModuleLoader__.load({ id: "@sophiadata-ai/dsh-webbridge", factory: (require) => {
+const SETUP_PACKAGE = '@sophiadata-ai/dsh-webbridge'
 const SETUP_SERVICE = 'webbridgeSetup'
 const ACTIONS = new Set(['loginChatgpt', 'loginSite', 'setDefaultSite', 'loginConsole', 'save', 'connect', 'reinstall', 'refreshTools', 'refreshModels', 'disconnect', 'setDebugMode'])
 

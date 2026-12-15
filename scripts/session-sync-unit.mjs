@@ -334,7 +334,7 @@ test('built client renders sync only for WebBridge models and routes the current
   const source = await readFile(new URL('../client.js', import.meta.url), 'utf8')
   let contribution
   runInNewContext(source, { window: { __ModuleLoader__: { load(value) { contribution = value } } } })
-  assert.equal(contribution.id, '@local/dsh-webbridge')
+  assert.equal(contribution.id, '@sophiadata-ai/dsh-webbridge')
 
   const states = []
   const React = {

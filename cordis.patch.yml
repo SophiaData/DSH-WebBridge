@@ -1,6 +1,6 @@
 - insert:
     - id: dsh-webbridge
-      name: '@local/dsh-webbridge'
+      name: '@sophiadata-ai/dsh-webbridge'
       config:
         site: chatgpt
         # Wait for completion or manual stop; no 90-second reply deadline.
