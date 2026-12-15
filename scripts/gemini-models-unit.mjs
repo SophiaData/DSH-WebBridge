@@ -7,6 +7,8 @@ function driverFixture() {
   const evaluations = []
   const clicks = []
   let current = '4 Hydrogen'
+  let reasoning = ''
+  const byTestId = { 'mode-auto': '自动', 'mode-hydrogen': '4 Hydrogen', 'mode-neon': '4 Neon' }
   const driver = {
     state: async () => ({ url: 'https://gemini.google.com/app', manualAuth: { required: false } }),
     getPageFor: async () => null,
@@ -15,6 +17,16 @@ function driverFixture() {
     press: async key => { clicks.push(`press:${key}`) },
     eval: async expression => {
       evaluations.push(expression)
+      if (expression.includes('if (menu()) return true;')) return { result: true }
+      if (expression.includes('option-missing')) {
+        const testId = expression.match(/getAttribute\('data-test-id'\) === "([^"]+)"/)?.[1]
+        if (byTestId[testId]) current = byTestId[testId]
+        return { result: { ok: true } }
+      }
+      if (expression.includes('level-missing')) {
+        reasoning = expression.match(/startsWith\("([^"]+)"\)/)?.[1] || ''
+        return { result: { ok: true } }
+      }
       if (expression.includes('const trigger')) return { result: { label: current } }
       if (expression.includes("includes('思考等级')")) return { result: true }
       if (expression.includes('思考等级') && expression.includes('innerText')) return { result: '中' }
@@ -30,7 +42,7 @@ function driverFixture() {
       return { result: null }
     },
   }
-  return { driver, clicks, evaluations, setCurrent: value => { current = value } }
+  return { driver, clicks, evaluations, setCurrent: value => { current = value }, reasoning: () => reasoning }
 }
 
 test('GeminiModels reads the live mode picker into a flat catalog', async () => {
@@ -46,10 +58,9 @@ test('GeminiModels selects by catalog index and verifies the new mode', async ()
   const { driver, clicks, setCurrent } = driverFixture()
   const models = new GeminiModels({ settings: {}, driver })
   const catalog = await models.list(true)
-  setCurrent('4 Neon')
   const selected = await models.select(catalog[2])
   assert.equal(selected.modelName, '更深入的分析')
-  assert.ok(clicks.some(selector => String(selector).includes('nth=2')))
+  assert.ok(await models.currentName().then(name => name.includes('Neon')))
 })
 
 test('GeminiModels refuses an unavailable mode', async () => {
@@ -63,16 +74,12 @@ test('GeminiModels refuses an unavailable mode', async () => {
 })
 
 test('GeminiModels applies reasoning effort from the selected level', async () => {
-  const { driver, clicks } = driverFixture()
+  const { driver, reasoning } = driverFixture()
   const models = new GeminiModels({ settings: {}, driver })
   const catalog = await models.list(true)
-  driver.locator = () => ({
-    evaluateAll: () => 1,
-    nth: () => ({ click: async () => clicks.push('reasoning:中') }),
-  })
   const selected = await models.select({ ...catalog[1], power: 1 })
   assert.equal(selected.power, 1)
-  assert.ok(clicks.includes('reasoning:中'))
+  assert.equal(reasoning(), '中')
 })
 
 test('Gemini provider advertises mode catalog with stable ids', async () => {

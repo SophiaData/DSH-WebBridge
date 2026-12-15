@@ -52,6 +52,54 @@ const READ_REASONING_EXPRESSION = `(() => {
 
 const MENU_EXPRESSION = `(() => Array.from(document.querySelectorAll('${MODE_MENU}')).some(menu => menu.querySelectorAll('[role="menuitemradio"]').length > 0))()`
 
+// The Gemini mode picker is a transient Angular overlay. Playwright's
+// actionability checks can lose the element between resolving it and clicking
+// it, because the menu closes/re-renders while the pointer is moving. Click the
+// actual DOM nodes inside the page instead, and wait for the menu/result there.
+const OPEN_MENU_EXPRESSION = `(async () => {
+  const visible = el => Boolean(el && (el.offsetWidth || el.offsetHeight));
+  const menu = () => Array.from(document.querySelectorAll('[data-test-id="gem-mode-menu"]')).find(el => visible(el) && el.querySelector('[role="menuitemradio"]'));
+  if (menu()) return true;
+  const trigger = document.querySelector('${MODE_TRIGGER}');
+  if (!trigger) return false;
+  trigger.click();
+  for (let index = 0; index < 24; index++) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+    if (menu()) return true;
+  }
+  return false;
+})()`
+
+function selectModeExpression(match) {
+  return `(() => {
+    const root = Array.from(document.querySelectorAll('[data-test-id="gem-mode-menu"]')).find(el => el.offsetWidth || el.offsetHeight);
+    if (!root) return { ok: false, reason: 'menu-missing' };
+    const radios = Array.from(root.querySelectorAll('[role="menuitemradio"]'));
+    let item = radios.find(el => el.getAttribute('data-test-id') === ${JSON.stringify(match.testId)});
+    if (!item) item = radios.filter(el => !/^(低|中|高)/.test((el.innerText || '').replace(/\\s+/g, ' ').trim()))[${Number(match.index) || 0}];
+    if (!item) return { ok: false, reason: 'option-missing' };
+    item.click();
+    return { ok: true };
+  })()`
+}
+
+function selectReasoningExpression(label) {
+  return `(async () => {
+    const text = el => ((el.innerText || el.textContent || '').trim()).replace(/\\s+/g, ' ');
+    const root = Array.from(document.querySelectorAll('[data-test-id="gem-mode-menu"]')).find(el => el.offsetWidth || el.offsetHeight);
+    if (!root) return { ok: false, reason: 'menu-missing' };
+    const group = Array.from(root.querySelectorAll('[role="menuitem"]')).find(el => text(el).includes('${REASONING_ITEM}'));
+    if (!group) return { ok: false, reason: 'reasoning-missing' };
+    group.click();
+    for (let index = 0; index < 24; index++) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      const item = Array.from(root.querySelectorAll('[role="menuitemradio"]')).find(el => text(el).startsWith(${JSON.stringify(label)}));
+      if (item) { item.click(); return { ok: true }; }
+    }
+    return { ok: false, reason: 'level-missing' };
+  })()`
+}
+
 function parseModeLabel(label) {
   const text = String(label || '').replace(/\s+/g, ' ').trim()
   const match = text.match(/(4\s+[A-Za-z]+|[A-Za-z][A-Za-z0-9 ]*)$/)
@@ -129,7 +177,8 @@ export class GeminiModels {
     if (!/^https:\/\/gemini\.google\.com\/app/.test(String(state?.url || ''))) {
       await this.driver.open(GEMINI_URL)
     }
-    await this.driver.click(MODE_TRIGGER)
+    const { result } = await this.driver.eval(OPEN_MENU_EXPRESSION)
+    if (result !== true) throw new BridgeError('model-control-unavailable', 'Gemini 模式菜单未能打开，请重试。')
     return state
   }
 
@@ -203,19 +252,23 @@ export class GeminiModels {
     if (!match) throw new BridgeError('model-unavailable', `Gemini 当前模式列表中没有 ${choice.modelName}。`)
     await this.openMenu()
     try {
-      await this.driver.click(`${MODE_MENU} [role="menuitemradio"] >> nth=${match.index}`)
+      const mode = await this.driver.eval(selectModeExpression(match))
+      if (mode?.result?.ok !== true) throw new BridgeError('model-not-selected', `未能将 Gemini 模式切换为 ${match.modelName}。`)
+      for (let attempt = 0; attempt < 20; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 200))
+        const selected = parseModeLabel(await this.currentName())
+        if (sameMode(selected, match.modelName) || sameMode(selected, match.label)) break
+        if (attempt === 19) throw new BridgeError('model-not-selected', `未能将 Gemini 模式切换为 ${match.modelName}。`)
+      }
       const requestedPower = Number(choice.power)
       if (Number.isInteger(requestedPower)) {
         const level = REASONING_LEVELS.find(item => item.power === requestedPower)
         if (level) {
-          await this.driver.click(`${MODE_MENU} gem-menu-item[role="menuitem"]:has-text("${REASONING_ITEM}")`)
-          const options = this.driver.locator?.('[role="menuitemradio"]')
-          if (options) {
-            const index = await options.evaluateAll(nodes => nodes.findIndex(node => ((node.innerText || '').trim() || '').startsWith(level.label)))
-            if (index >= 0) await options.nth(index).click()
-          } else {
-            await this.driver.click(`[role="menuitemradio"]:has-text("${level.label}")`)
-          }
+          // Selecting a mode closes the picker. Re-open it before choosing the
+          // reasoning level from the same menu.
+          await this.openMenu()
+          const reasoning = await this.driver.eval(selectReasoningExpression(level.label))
+          if (reasoning?.result?.ok !== true) throw new BridgeError('model-not-selected', `未能将 Gemini 思考等级切换为“${level.label}”。`)
         }
       }
       await this.closeMenu()
