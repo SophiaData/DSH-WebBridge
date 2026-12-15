@@ -366,12 +366,33 @@ export class ChatSession {
       } catch (error) {
         checkAborted(options.signal)
         if (!transientBrowserError(error)) throw error
+        const detail = String(error?.message || '').split(String(text)).join('<prompt>').slice(0, 1200)
+        if (phase === 'fill' || phase === 'page') {
+          try {
+            const probe = await this.driver.eval(`(() => {
+              const nodes = Array.from(document.querySelectorAll(${JSON.stringify(adapter.inputSelector)}));
+              const active = document.activeElement;
+              return {
+                url: location.href, title: document.title, visibilityState: document.visibilityState,
+                hasFocus: document.hasFocus(), editors: nodes.length,
+                nodes: nodes.slice(0, 4).map(node => {
+                  const rect = node.getBoundingClientRect();
+                  return { tag: node.tagName, cls: String(node.className || '').slice(0, 90), editable: node.getAttribute('contenteditable'), visible: node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }), width: Math.round(rect.width), height: Math.round(rect.height) };
+                }),
+                active: active ? active.tagName + '.' + String(active.className || '').slice(0, 60) : '',
+              };
+            })()`)
+            options.activity?.emit('composer.diagnostics', '输入框等待失败时的页面状态', probe?.result || {})
+          } catch (probeError) {
+            options.activity?.emit('composer.diagnostics', '输入框等待失败时的页面状态', { error: String(probeError?.message || probeError).slice(0, 200) })
+          }
+        }
         if (attempt === 3) {
           const code = error.code || (phase === 'fill' ? 'composer-not-ready' : phase === 'send' ? 'send-not-ready' : 'page-not-ready')
-          throw new BridgeError(code, `已尝试恢复并发送 3 次，${phase === 'fill' ? '输入框仍不可用' : phase === 'send' ? '消息仍未发出' : '网页仍未就绪'}。请检查原网页会话后重试。`, { attempts: attempt, phase, cause: error.code || error.name })
+          throw new BridgeError(code, `已尝试恢复并发送 3 次，${phase === 'fill' ? '输入框仍不可用' : phase === 'send' ? '消息仍未发出' : '网页仍未就绪'}。请检查原网页会话后重试。`, { attempts: attempt, phase, cause: error.code || error.name, detail })
         }
         reload = reload || phase !== 'send' || attempt === 2
-        options.activity?.emit('send.retry', '准备恢复网页并重试发送', { phase, attempt: attempt + 1, reload, code: error.code || error.name })
+        options.activity?.emit('send.retry', '准备恢复网页并重试发送', { phase, attempt: attempt + 1, reload, code: error.code || error.name, detail })
         this.log(`[webbridge] ${phase} 阶段暂时失败，${reload ? '正在重新打开原会话' : '正在清空输入框并重新发送'}（${attempt + 1}/3）`)
         await pause(Math.min(250, timeoutMs), options.signal)
       }
@@ -620,7 +641,7 @@ export class ChatSession {
         contextAttachmentSkipped: submitted?.contextAttachmentSkipped === true,
       }
       } catch (error) {
-        activity.emit('browser-request.failed', '网页请求已结束', { code: error.code || error.name })
+        activity.emit('browser-request.failed', '网页请求已结束', { code: error.code || error.name, ...(error.details?.detail ? { detail: error.details.detail } : {}) })
         preservePage = error.code === 'message-send-uncertain'
         throw error
       } finally {
@@ -848,4 +869,3 @@ export function persistedConversationURL(site, value, root) {
     return /\/c\//.test(url.pathname) && !/\/c\/(?:local-chatgpt|local_)/i.test(decodeURIComponent(url.pathname))
   } catch { return false }
 }
-

@@ -264,8 +264,8 @@ export const SITE_PRESETS = {
     label: 'Gemini',
     url: 'https://gemini.google.com/app',
     adapter: {
-      inputSelector: 'rich-textarea .ql-editor[contenteditable="true"], rich-textarea [role="textbox"][contenteditable="true"], .input-area [role="textbox"][contenteditable="true"]',
-      sendSelector: 'button.send-button, button[aria-label="发送"], button[aria-label="Send message"], button[aria-label="Send"]',
+      inputSelector: 'div.ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"], rich-textarea .ql-editor[contenteditable="true"], rich-textarea [role="textbox"][contenteditable="true"], .input-area [role="textbox"][contenteditable="true"], div[contenteditable="true"][role="textbox"]',
+      sendSelector: 'button.send-button, button[aria-label="发送"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="发送消息"], button[aria-label="Send prompt"], button[data-testid="send-button"], button[data-test-id="send-button"]',
       messageSelector: 'model-response',
       streamingSelector: 'button.stop-button, button[aria-label="Stop response"], button[aria-label="停止回答"], button[aria-label="停止"]',
       stripPrompt: false,

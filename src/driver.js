@@ -1,4 +1,3 @@
-import { chromium } from 'playwright-core'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, readdirSync } from 'node:fs'
@@ -6,12 +5,14 @@ import { mkdir, readFile, writeFile, rm, copyFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
 import { BridgeError } from './envelope.js'
 import { buildFingerprintScript, buildUaMetadata, buildUserAgent, defaultFingerprint } from './browser-fingerprint.js'
 import { BrowserDiagnostics, diagnosticText, diagnosticUrl } from './browser-diagnostics.js'
 import { validateBrowserProfileDir } from './browser-compat.js'
 
 const DEFAULT_SESSION = '__webbridge_default__'
+const requireFromHere = createRequire(import.meta.url)
 const STOP_SELECTOR = 'button[data-testid="stop-button"],button[aria-label="停止"],button[aria-label="停止生成"],button[aria-label="停止流式传输"],button[aria-label="Stop"],button[aria-label="Stop generating"],button[aria-label="Stop streaming"]'
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -160,6 +161,18 @@ export class BrowserDriver {
     }
   }
 
+  async recordBrowserError(stage, error) {
+    try {
+      await mkdir(this.stateDir, { recursive: true })
+      await writeFile(join(this.stateDir, 'browser-error.json'), JSON.stringify({
+        at: new Date().toISOString(),
+        stage,
+        message: String(error?.message || error),
+        stack: String(error?.stack || ''),
+      }, null, 2), 'utf8')
+    } catch {}
+  }
+
   async ensureContext(forceHeaded = false) {
     if (this.disposed) throw new BridgeError('browser-closed', '浏览器已停止。')
     await this.loadRegistry()
@@ -190,6 +203,18 @@ export class BrowserDriver {
         args.push(`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`)
       }
       const headed = forceHeaded || this.debugMode
+      // Load playwright-core only when a browser is actually launched, and use
+      // its CommonJS entry. After DSH HMR replaces a plugin, the ESM wrapper's
+      // cache state can expose an undefined `.inprocess`; the CJS require path
+      // returns the already-constructed Playwright object instead.
+      let chromium
+      try {
+        chromium = requireFromHere('playwright-core')?.chromium
+      } catch (error) {
+        await this.recordBrowserError('load-playwright-core', error)
+        throw error
+      }
+      if (!chromium) throw new BridgeError('browser-driver-unavailable', 'playwright-core 未提供 chromium。')
       this.context = await chromium.launchPersistentContext(profileDir, {
         headless: !headed, executablePath, viewport: { width: 1440, height: 900 },
         acceptDownloads: true, locale, ...(timezone ? { timezoneId: timezone } : {}),
@@ -198,6 +223,9 @@ export class BrowserDriver {
         // kill the extension installed into this WebBridge-owned profile.
         // Drop only that one switch; nothing else in this profile depends on it.
         ignoreDefaultArgs: ['--disable-extensions'],
+      }).catch(async error => {
+        await this.recordBrowserError('launch-persistent-context', error)
+        throw error
       })
       const context = this.context
       const applyUa = async page => {
@@ -445,7 +473,35 @@ export class BrowserDriver {
 
   async click(selector, options = {}) { const page = await this.currentPage(); await page.locator(selector).filter({ visible: true }).first().click({ timeout: options.timeoutMs || 20000 }); return { ok: true } }
   async fill(selector, value, options = {}) { const page = await this.currentPage(); const loc = page.locator(selector).filter({ visible: true }).first(); if (options.append) await loc.pressSequentially(String(value), { timeout: options.timeoutMs || 30000 }); else await loc.fill(String(value), { timeout: options.timeoutMs || 30000 }); return { ok: true } }
-  async fillLong(selector, value, options = {}) { return this.fill(selector, value, options) }
+  async fillLong(selector, value, options = {}) {
+    const text = String(value)
+    // Quill's reactive markdown parsing makes Playwright's per-character fill
+    // on long, multi-line prompts extremely slow (DSH sends ~245k characters
+    // of system/tool context to Gemini). Insert such text in one edit inside
+    // the page and verify it landed verbatim; short or mismatched text keeps
+    // using the normal fill path.
+    if (text.length >= 4000 && !options.append) {
+      try {
+        const page = await this.currentPage()
+        const loc = page.locator(selector).filter({ visible: true }).first()
+        await loc.waitFor({ state: 'visible', timeout: options.timeoutMs || 30000 })
+        const inserted = await loc.evaluate(async (el, text) => {
+          if (!el.isContentEditable) return false
+          el.focus()
+          const selection = window.getSelection()
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          selection.removeAllRanges()
+          selection.addRange(range)
+          const ok = document.execCommand('insertText', false, text)
+          await new Promise(resolve => setTimeout(resolve, 300))
+          return Boolean(ok) && (el.textContent || '') === text
+        }, text)
+        if (inserted === true) return { ok: true }
+      } catch {}
+    }
+    return this.fill(selector, value, options)
+  }
   async press(key, options = {}) { const page = await this.currentPage(); await page.keyboard.press(String(key), { timeout: options.timeoutMs || 10000 }); return { ok: true } }
   async eval(expression, options = {}) { const page = await this.currentPage(); const result = await page.evaluate(String(expression)); return { result } }
   async inspect(action, options = {}) {

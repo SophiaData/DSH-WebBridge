@@ -32,7 +32,7 @@ import { join } from 'node:path'
 export const name = 'dsh-webbridge'
 export const inject = ['tools']
 
-const VERSION = '0.3.5'
+const VERSION = '0.3.10'
 
 const OUTPUT = {
   schema: { type: 'string' },
