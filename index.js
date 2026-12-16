@@ -26,7 +26,7 @@ import { WebBridgeSetup, mountSetupService } from './src/setup.js'
 import { createModelSources, modelSourceFor } from './src/models/index.js'
 import { planConversationSync, appendMissingWebTurns } from './src/conversation-sync.js'
 import { ContextStore, CONTEXT_TOOL_NAME, CONTEXT_INSTRUCTIONS, CONTEXT_PARAMETERS } from './src/context.js'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export const name = 'dsh-webbridge'
