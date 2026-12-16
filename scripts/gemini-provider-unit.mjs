@@ -188,10 +188,26 @@ test('Gemini /app conversation route is persisted; /app itself is not', async ()
   const opened = []
   const session = new ChatSession({ settings: resolveSettings({ site: 'gemini' }), driver: {
     async open(url) { opened.push(url) },
+    async composerBlank() { return true },
   } })
   session.waitBlank = async () => true
   assert.equal(await session.startNewChat('gemini'), 'gemini-app')
   assert.deepEqual(opened, [root])
+})
+
+test('Gemini clears a stale composer draft before waiting for a blank chat', async () => {
+  const root = 'https://gemini.google.com/app'
+  const calls = []
+  const events = []
+  const session = new ChatSession({ settings: resolveSettings({ site: 'gemini' }), driver: {
+    async open(url) { calls.push(['open', url]) },
+    async composerBlank() { return false },
+    async fill(selector, value) { calls.push(['fill', value]) },
+  } })
+  session.waitBlank = async () => { calls.push(['waitBlank']); return true }
+  assert.equal(await session.startNewChat('gemini', { activity: { emit: event => events.push(event) } }), 'gemini-app')
+  assert.deepEqual(calls, [['open', root], ['fill', ''], ['waitBlank']])
+  assert.ok(events.includes('conversation.draft-cleared'))
 })
 
 test('Gemini waits for a new response instead of returning the previous turn', async () => {

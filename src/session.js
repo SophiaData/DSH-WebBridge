@@ -734,7 +734,16 @@ export class ChatSession {
     // Gemini assigns /app/<id> on first submission; /app is its blank-chat route.
     // Never try the ChatGPT new-chat shortcut or sidebar selector on Gemini.
     if (site === 'gemini') {
+      const adapter = this.adapter(site)
       await this.driver.open(preset.url, { headed: options.headed, signal: options.signal })
+      // Gemini restores an unsent composer draft from localStorage when /app
+      // opens. A draft left by an interrupted fill is not a blank chat and
+      // would otherwise block every following DSH turn.
+      if (!await this.driver.composerBlank(adapter.inputSelector)) {
+        options.activity?.emit('conversation.draft-clearing', '检测到 Gemini 残留草稿，正在清空输入框')
+        await this.driver.fill(adapter.inputSelector, '', { signal: options.signal, timeoutMs: 10000 })
+        options.activity?.emit('conversation.draft-cleared', '已清除 Gemini 残留草稿')
+      }
       if (!await this.waitBlank(site, options)) throw new BridgeError('new-chat-not-ready', 'Gemini 未进入空白会话，未发送消息。')
       return 'gemini-app'
     }
