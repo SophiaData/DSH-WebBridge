@@ -615,15 +615,20 @@ export class WebChatAdapter {
       let nextText = null
       let wake
       const publish = ({ text }) => {
-        // Tool envelopes are emitted as DSH tool-call blocks after completion.
-        // Do not leak a partial Gemini protocol prefix as a text block first.
+        // Gemini's live snapshots are provisional: a high reasoning level shows
+        // a thinking summary ("Calculating ...") that is later replaced by the
+        // real answer, which may be a <<<TOOL_CALLS>>> envelope. Streaming that
+        // interim text as assistant prose would either leak it into DSH or make
+        // the following tool call look like a protocol conflict, so Gemini
+        // answers are sent once the web reply has completed and been parsed.
+        if (geminiText) return
         const progressText = String(text)
-        if (geminiText && /<<</.test(progressText)) return
+        if (/<<</.test(progressText)) return
         // Do not persist an uninitialized answer as a partial assistant message
         // if the web model ignores bootstrap. Progress snapshots are cumulative;
         // the next update (or final reply) still contains this earlier text.
         if (contextReference && !this.contextStore.isDelivered(contextReference.context_id)) return
-        nextText = streamPreview(geminiText ? progressText.replace(/<<<[^>]*>>>?/g, '') : progressText)
+        nextText = streamPreview(progressText)
         const notify = wake
         wake = null
         notify?.()

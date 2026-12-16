@@ -261,22 +261,24 @@ test('Gemini waits for a new response instead of returning the previous turn', a
   assert.ok(at >= 4)
 })
 
-test('Gemini regular replies stream before the browser exchange finishes', async () => {
+test('Gemini interim snapshots are not emitted before the reply completes', async () => {
   let finish
   const adapter = providerFixture([], {
     session: { async ask(_message, options) {
-      options.onProgress?.({ text: 'Hello' })
+      options.onProgress?.({ text: 'Calculating mathematical product using internal logic' })
       await new Promise(resolve => { finish = resolve })
       return { reply: 'Hello world' }
     } },
   }).adapter
   const chunks = adapter.stream({ sessionId: 'gemini-stream', messages: [user('Say hello')] })[Symbol.asyncIterator]()
-  assert.deepEqual(await chunks.next(), { value: { type: 'block-start', index: 0, blockType: 'text' }, done: false })
-  assert.deepEqual(await chunks.next(), { value: { type: 'text-delta', index: 0, text: 'Hello' }, done: false })
+  const pending = chunks.next().then(value => ({ value }))
+  const settled = await Promise.race([pending, new Promise(resolve => setTimeout(() => resolve('pending'), 80))])
+  assert.equal(settled, 'pending', 'no interim text may stream while the web reply is still provisional')
   finish()
   const rest = []
+  rest.push((await pending).value)
   for await (const chunk of { [Symbol.asyncIterator]: () => chunks }) rest.push(chunk)
-  assert.equal(rest.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), ' world')
+  assert.equal(rest.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), 'Hello world')
   assert.equal(rest.at(-1).reason.kind, 'stop')
 })
 
@@ -293,18 +295,19 @@ test('Gemini tool envelopes never leak partial text before native tool chunks', 
   assert.equal(chunks.find(chunk => chunk.type === 'block-end').block.name, 'read')
 })
 
-test('Gemini must not turn already-streamed narrative into executable tool calls', async () => {
+test('Gemini interim thinking text never leaks before a tool call', async () => {
   const { adapter } = providerFixture([], {
     session: { async ask(_message, options) {
-      options.onProgress?.({ text: 'Let me check.' })
-      return { reply: calls() }
+      options.onProgress?.({ text: 'Calculating mathematical product using internal logic' })
+      return { reply: calls('run_code', { code: 'inspect(6*7)', description: 'Compute the product' }) }
     } },
   })
-  const stream = adapter.stream({ sessionId: 'protocol-conflict', messages: [user('Read a.txt')], tools: [tool] })
-  const iterator = stream[Symbol.asyncIterator]()
-  assert.equal((await iterator.next()).value.type, 'block-start')
-  assert.equal((await iterator.next()).value.text, 'Let me check.')
-  await assert.rejects(iterator.next(), error => error.code === 'gemini-tool-protocol-conflict')
+  const chunks = await collect(adapter, { sessionId: 'protocol-conflict', messages: [user('Read a.txt')], tools: [{ name: 'run_code', description: 'Execute code', parameters: {} }] })
+  assert.equal(chunks.filter(chunk => chunk.type === 'text-delta').length, 0)
+  const block = chunks.find(chunk => chunk.type === 'block-end').block
+  assert.equal(block.type, 'tool-call')
+  assert.equal(block.name, 'run_code')
+  assert.equal(chunks.at(-1).reason.kind, 'tool-use')
 })
 
 test('Gemini never resends an already submitted turn after reply failure', async () => {
