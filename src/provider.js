@@ -544,9 +544,11 @@ export class WebChatAdapter {
     const contextBase = contextChanged && previousDelivered ? previousContextReference.context_id : null
     let attachment = null
     // Gemini's composer uses a Quill editor and has no ChatGPT-style context
-    // attachment workflow. Send the exact tool catalogue as text.
+    // attachment workflow. Send only the exact tool catalogue and earlier user
+    // turns as text. DSH's own system prompt is written for the harness agent
+    // and can exceed 200k characters; inserting it into Quill freezes the page,
+    // so it never belongs in the web composer.
     const geminiFullContext = geminiText ? [
-      flattenMessages(allMessages.filter(message => message.role === 'system')),
       toolContext,
       flattenMessages(userMessages.slice(0, -1)),
     ].filter(Boolean).join('\n\n') : ''

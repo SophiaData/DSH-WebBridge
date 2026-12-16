@@ -47,6 +47,22 @@ test('Gemini accepts prompts larger than the old 32000-character guard', async (
   assert.ok(sent[0].message.includes(large))
 })
 
+test('Gemini omits the DSH system prompt from the composer payload', async () => {
+  const { adapter, sent } = providerFixture(['<<<FINAL>>>收到<<<END_FINAL>>>'])
+  const harnessPrompt = `You are an AI agent powered by DeepSeek Harness. ${'x'.repeat(240000)}`
+  const messages = [{ role: 'system', content: harnessPrompt }, user('你好，请只回复：收到')]
+  const chunks = await collect(adapter, { sessionId: 'gemini-compact-context', messages, tools: [tool] })
+  assert.equal(sent.length, 1)
+  assert.ok(sent[0].message.length < 5000, `payload should stay compact, got ${sent[0].message.length}`)
+  assert.ok(sent[0].message.includes('你好，请只回复：收到'))
+  assert.match(sent[0].message, /<<<NEXUS_TOOLS>>>/)
+  assert.doesNotMatch(sent[0].message, /DeepSeek Harness/)
+  assert.equal(chunks.filter(item => item.type === 'text-delta').map(item => item.text).join(''), '收到')
+  const plain = providerFixture(['<<<FINAL>>>ok<<<END_FINAL>>>'])
+  await collect(plain.adapter, { sessionId: 'gemini-no-tools', messages })
+  assert.equal(plain.sent[0].message, '用户：你好，请只回复：收到')
+})
+
 test('Gemini is visible by default but absent from the catalog until login is ready', async () => {
   assert.deepEqual(visibleSites(resolveSettings({})), ['chatgpt', 'gemini'])
   const { adapter } = providerFixture(['ok'], { siteAuth: () => 'needs-login' })
