@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import vm from 'node:vm'
 import { parseGeminiReply } from '../src/gemini-protocol.js'
-import { WebChatAdapter } from '../src/provider.js'
+import { WebChatAdapter, isHarnessNoise } from '../src/provider.js'
 import { buildReadExpression } from '../src/adapters.js'
 import { resolveSettings, SITE_PRESETS, visibleSites } from '../src/config.js'
 import { ChatSession, persistedConversationURL } from '../src/session.js'
@@ -61,6 +61,24 @@ test('Gemini omits the DSH system prompt from the composer payload', async () =>
   const plain = providerFixture(['<<<FINAL>>>ok<<<END_FINAL>>>'])
   await collect(plain.adapter, { sessionId: 'gemini-no-tools', messages })
   assert.equal(plain.sent[0].message, '用户：你好，请只回复：收到')
+})
+
+test('Gemini streams a plain answer without any protocol markers', async () => {
+  const { adapter, sent } = providerFixture(['收到'])
+  const chunks = await collect(adapter, { sessionId: 'gemini-plain-answer', messages: [user('你好，请只回复：收到')], tools: [tool] })
+  assert.equal(sent.length, 1)
+  assert.match(sent[0].message, /不需要调用工具时，直接用自然语言回答/)
+  assert.doesNotMatch(sent[0].message, /把答复包在 <<<FINAL>>> 与/)
+  assert.equal(chunks.filter(item => item.type === 'text-delta').map(item => item.text).join(''), '收到')
+  assert.equal(chunks.at(-1).reason.kind, 'stop')
+})
+
+test('harness noise detection stays fast on a 240k-character system prompt', () => {
+  const text = 'You are an AI agent powered by DeepSeek Harness. ' + '工作说明 '.repeat(60000)
+  const started = performance.now()
+  assert.equal(isHarnessNoise({ role: 'system', content: text }), false)
+  const elapsed = performance.now() - started
+  assert.ok(elapsed < 2000, `isHarnessNoise took ${elapsed.toFixed(0)}ms`)
 })
 
 test('Gemini is visible by default but absent from the catalog until login is ready', async () => {

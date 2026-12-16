@@ -101,8 +101,8 @@ export function renderTools(tools) {
     '[{"name":"<工具名>","arguments":{"<参数名>":"<参数值>"}}]',
     '<<<END_TOOL_CALLS>>>',
     '',
-    '给出最终答复时，把答复包在 <<<FINAL>>> 与 <<<END_FINAL>>> 之间。',
-    '如果你不调用工具也能回答，就直接用 <<<FINAL>>> 包裹答复。',
+    '不需要调用工具时，直接用自然语言回答即可，不要添加 <<<FINAL>>>、<<<END_FINAL>>> 之类的外层标记。',
+    '调用工具的回复里不要混入普通文字；普通回答里不要输出工具调用标记。',
   ].join('\n')
 }
 
@@ -154,7 +154,10 @@ export function isHarnessNoise(message) {
   if (!text) return false
   if (HARNESS_NOISE.some((needle) => text.includes(needle))) return true
   // A message that is nothing but a timestamp/zone note carries no user intent.
-  const stripped = text.replace(/[\s\S]*?(用户|User)\s*[:：]/, '')
+  // Use a plain search: a leading [\s\S]*? before the marker backtracks for
+  // seconds on 200k-character system prompts.
+  const marker = text.match(/(?:用户|User)\s*[:：]/)
+  const stripped = marker ? text.slice(marker.index + marker[0].length) : text
   return /^\s*(Time sampled|Browser time zone|Elapsed since)/i.test(stripped)
 }
 
