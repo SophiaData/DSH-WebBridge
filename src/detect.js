@@ -67,7 +67,7 @@ export async function waitForReply({ driver, adapter, baseline, settings, signal
   // bound its reply-detection failure path when the global timeout is disabled.
   const timeoutMs = Number(settings.replyTimeoutMs) > 0
     ? Number(settings.replyTimeoutMs)
-    : adapter.site === 'gemini' ? (Number(settings.geminiReplyTimeoutMs) > 0 ? Number(settings.geminiReplyTimeoutMs) : 300000) : 0
+    : adapter.site === 'gemini' ? (Number(settings.geminiReplyTimeoutMs) > 0 ? Number(settings.geminiReplyTimeoutMs) : 600000) : 0
   const deadline = timeoutMs > 0 ? started + timeoutMs : Infinity
   const pollMs = Math.max(1, Number(settings.pollIntervalMs) || 250)
   const stableSamples = Math.max(1, Number(settings.stableSamples) || 3)
