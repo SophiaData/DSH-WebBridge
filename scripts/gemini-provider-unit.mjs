@@ -4,7 +4,7 @@ import test from 'node:test'
 import vm from 'node:vm'
 import { parseGeminiReply } from '../src/gemini-protocol.js'
 import { WebChatAdapter, isHarnessNoise } from '../src/provider.js'
-import { parseModeLabel } from '../src/models/gemini.js'
+import { parseModeLabel, GeminiModels } from '../src/models/gemini.js'
 import { buildReadExpression } from '../src/adapters.js'
 import { resolveSettings, SITE_PRESETS, visibleSites } from '../src/config.js'
 import { ChatSession, persistedConversationURL } from '../src/session.js'
@@ -89,6 +89,33 @@ test('Gemini mode label ignores the reasoning level shown on the mode button', (
   assert.equal(parseModeLabel('更深入的分析 4 Neon 高'), '4 Neon')
   assert.equal(parseModeLabel('日常帮助 4 Hydrogen 中'), '4 Hydrogen')
   assert.equal(parseModeLabel('自动 根据需求调整回答 低'), '自动 根据需求调整回答')
+})
+
+test('Gemini Auto mode advertises no reasoning levels and ignores the level request', async () => {
+  const modes = [
+    { name: '自动 根据需求调整回答', sublabel: '自动 根据需求调整回答', testId: 'auto', selected: true, index: 0 },
+    { name: '更深入的分析 4 Neon', sublabel: '更深入的分析 4 Neon', testId: 'neon', selected: false, index: 1 },
+  ]
+  const driver = {
+    async state() { return { url: 'https://gemini.google.com/app' } },
+    async press() {},
+    async eval(expression) {
+      if (expression.includes('option-missing')) return { result: { ok: true } }
+      if (expression.includes('reasoning-missing')) return { result: { ok: false, reason: 'reasoning-missing' } }
+      if (expression.includes('trigger.click')) return { result: true }
+      if (expression.includes('some(menu')) return { result: true }
+      if (expression.includes('sublabel')) return { result: modes }
+      if (expression.includes('Boolean(reasoning)')) return { result: false }
+      if (expression.includes('aria-label')) return { result: { label: '自动' } }
+      return { result: null }
+    },
+  }
+  const models = new GeminiModels({ settings: {}, driver })
+  const catalog = await models.list(true)
+  assert.equal(catalog.find(item => item.modelName === '自动 根据需求调整回答').reasoning.length, 0)
+  assert.equal(catalog.find(item => item.modelName === '更深入的分析 4 Neon').reasoning.length, 3)
+  const selected = await models.select({ modelName: '自动 根据需求调整回答', power: 0 })
+  assert.equal(selected.modelName, '自动 根据需求调整回答')
 })
 
 test('Gemini is visible by default but absent from the catalog until login is ready', async () => {

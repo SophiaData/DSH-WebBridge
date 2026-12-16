@@ -224,6 +224,9 @@ export class GeminiModels {
         const modeItems = modes.filter(mode => !/^(低|中|高)[\s　]/.test(String(mode.name || '')))
         const catalog = modeItems.map((mode, index) => {
           const modelName = mode.name || parseModeLabel(mode.sublabel)
+          // Auto picks a thinking level on its own and its picker has no
+          // 思考等级 group, so it must not advertise selectable levels.
+          const autoMode = /^(自动|Auto)(\s|$)/.test(String(modelName || ''))
           return {
           key: `mode-${index}`,
             modelName,
@@ -233,7 +236,7 @@ export class GeminiModels {
             preferred: mode.selected || (!modes.some(item => item.selected) && Boolean(current && sameMode(modelName, current))),
             testId: mode.testId,
             index,
-            reasoning: REASONING_LEVELS.map(level => ({ ...level })),
+            reasoning: autoMode ? [] : REASONING_LEVELS.map(level => ({ ...level })),
           }
         })
         if (JSON.stringify(catalog.map(item => [item.modelName, item.label, item.preferred])) !== JSON.stringify(this.catalog.map(item => [item.modelName, item.label, item.preferred]))) {
@@ -277,7 +280,10 @@ export class GeminiModels {
           // reasoning level from the same menu.
           await this.openMenu()
           const reasoning = await this.driver.eval(selectReasoningExpression(level.label))
-          if (reasoning?.result?.ok !== true) throw new BridgeError('model-not-selected', `未能将 Gemini 思考等级切换为“${level.label}”。`)
+          // Auto has no 思考等级 group: it decides the level itself. Other
+          // modes must really switch, otherwise the requested effort was ignored.
+          const noReasoningGroup = reasoning?.result?.ok !== true && reasoning?.result?.reason === 'reasoning-missing'
+          if (reasoning?.result?.ok !== true && !noReasoningGroup) throw new BridgeError('model-not-selected', `未能将 Gemini 思考等级切换为“${level.label}”。`)
         }
       }
       await this.closeMenu()
