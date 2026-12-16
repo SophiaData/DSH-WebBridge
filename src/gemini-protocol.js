@@ -4,6 +4,9 @@ const CALLS_CLOSE = '<<<END_TOOL_CALLS>>>'
 const FINAL_OPEN = '<<<FINAL>>>'
 const FINAL_CLOSE = '<<<END_FINAL>>>'
 const FINAL_OPEN_FALLBACK = '<<<'
+// Gemini's Markdown renderer can turn the leading <<<FINAL>>> marker into a
+// shortened HTML-degraded residue such as "<<>>" before the DOM text is read.
+const DEGRADED_FINAL_OPEN = /^<{2,}>+\s*/
 
 function cleanFinal(text) {
   let value = String(text ?? '').trim()
@@ -27,6 +30,10 @@ export function parseGeminiReply(reply) {
   }
   if (text.startsWith(FINAL_OPEN_FALLBACK) && text.includes(FINAL_CLOSE)) {
     return { kind: 'final', text: cleanFinal(text) }
+  }
+  const degraded = text.match(DEGRADED_FINAL_OPEN)
+  if (degraded && text.endsWith(FINAL_CLOSE)) {
+    return { kind: 'final', text: text.slice(degraded[0].length, -FINAL_CLOSE.length).trim() }
   }
   if (!text.startsWith(CALLS_OPEN)) return { kind: 'text', text }
   if (!text.endsWith(CALLS_CLOSE)) throw failure('tool-call envelope is incomplete')
