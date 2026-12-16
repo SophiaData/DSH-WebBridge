@@ -4,6 +4,7 @@ import test from 'node:test'
 import vm from 'node:vm'
 import { parseGeminiReply } from '../src/gemini-protocol.js'
 import { WebChatAdapter, isHarnessNoise } from '../src/provider.js'
+import { parseModeLabel } from '../src/models/gemini.js'
 import { buildReadExpression } from '../src/adapters.js'
 import { resolveSettings, SITE_PRESETS, visibleSites } from '../src/config.js'
 import { ChatSession, persistedConversationURL } from '../src/session.js'
@@ -79,6 +80,15 @@ test('harness noise detection stays fast on a 240k-character system prompt', () 
   assert.equal(isHarnessNoise({ role: 'system', content: text }), false)
   const elapsed = performance.now() - started
   assert.ok(elapsed < 2000, `isHarnessNoise took ${elapsed.toFixed(0)}ms`)
+})
+
+test('Gemini mode label ignores the reasoning level shown on the mode button', () => {
+  assert.equal(parseModeLabel('Neon\n高'), 'Neon')
+  assert.equal(parseModeLabel('Neon\n中'), 'Neon')
+  assert.equal(parseModeLabel('Neon'), 'Neon')
+  assert.equal(parseModeLabel('更深入的分析 4 Neon 高'), '4 Neon')
+  assert.equal(parseModeLabel('日常帮助 4 Hydrogen 中'), '4 Hydrogen')
+  assert.equal(parseModeLabel('自动 根据需求调整回答 低'), '自动 根据需求调整回答')
 })
 
 test('Gemini is visible by default but absent from the catalog until login is ready', async () => {

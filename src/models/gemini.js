@@ -104,8 +104,13 @@ function selectReasoningExpression(label) {
   })()`
 }
 
-function parseModeLabel(label) {
-  const text = String(label || '').replace(/\s+/g, ' ').trim()
+// Choosing a non-default reasoning level appends it to the mode button label
+// ("Neon\n高"). That suffix is a level, not part of the mode name, so strip it
+// before comparing the label with the catalog.
+const REASONING_SUFFIX = new RegExp(`\\s+(?:${REASONING_LEVELS.map(level => level.label).join('|')})\\s*$`)
+
+export function parseModeLabel(label) {
+  const text = String(label || '').replace(/\s+/g, ' ').replace(REASONING_SUFFIX, '').trim()
   const match = text.match(/(4\s+[A-Za-z]+|[A-Za-z][A-Za-z0-9 ]*)$/)
   return match ? match[1].trim() : (text || 'Gemini')
 }
@@ -277,7 +282,7 @@ export class GeminiModels {
       }
       await this.closeMenu()
       const selected = parseModeLabel(await this.currentName())
-      if (!sameMode(selected, match.modelName) && !sameMode(selected, match.label)) throw new BridgeError('model-not-selected', `未能将 Gemini 模式切换为 ${match.modelName}。`)
+      if (!sameMode(selected, match.modelName) && !sameMode(selected, match.label)) throw new BridgeError('model-not-selected', `未能将 Gemini 模式切换为 ${match.modelName}（当前显示：${selected}）。`)
       return { ...match, power: Number.isInteger(requestedPower) ? requestedPower : 0, label: match.label }
     } catch (error) {
       await this.closeMenu().catch(() => {})
