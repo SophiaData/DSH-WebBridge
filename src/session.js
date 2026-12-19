@@ -5,7 +5,6 @@ import { SITE_PRESETS } from './config.js'
 import { uploadProblem } from './attachments.js'
 import { randomUUID } from 'node:crypto'
 import { buildConversationReadExpression } from './conversation-sync.js'
-import { buildGeminiConversationReadExpression } from './gemini-dom.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createActivity } from './activity.js'
 
@@ -218,7 +217,7 @@ export class ChatSession {
     // send counts as delivered when the draft left the composer and the page
     // reacted: an assistant node appeared, streaming started, or the last
     // reply changed from the pre-send baseline.
-    if (adapter.matchReplyToUserTurn === false && adapter.site !== 'gemini') {
+    if (adapter.matchReplyToUserTurn === false) {
       const draftLeft = !(composer?.composerCount > 0) || normalize(composer.composerText) !== normalize(text)
       const reacted = sent.count > baseline.count || Boolean(sent.streaming) ||
         (Boolean(sent.text) && sent.text !== baseline.text)
@@ -718,10 +717,7 @@ export class ChatSession {
     while (Date.now() < deadline) {
       try {
         const state = await readReplyState(this.driver, adapter, options.signal)
-        // Gemini can render an empty reply list while a previous user-query is
-        // still present. Require the blank /app route and no user turn as well.
-        const geminiBlank = site !== 'gemini' || (state.url && !state.userTurnKey && /^\/app\/?$/.test(new URL(state.url).pathname))
-        if (state.count === 0 && geminiBlank && (!this.driver.composerBlank || await this.driver.composerBlank(adapter.inputSelector, { signal: options.signal }))) return true
+        if (state.count === 0 && (!this.driver.composerBlank || await this.driver.composerBlank(adapter.inputSelector, { signal: options.signal }))) return true
       } catch {}
       await new Promise((resolve) => setTimeout(resolve, 400))
     }
@@ -731,22 +727,6 @@ export class ChatSession {
   async startNewChat(site, options = {}) {
     options.activity?.emit('conversation.resetting', '正在等待网页清空并创建新会话')
     const preset = this.sitePreset(site)
-    // Gemini assigns /app/<id> on first submission; /app is its blank-chat route.
-    // Never try the ChatGPT new-chat shortcut or sidebar selector on Gemini.
-    if (site === 'gemini') {
-      const adapter = this.adapter(site)
-      await this.driver.open(preset.url, { headed: options.headed, signal: options.signal })
-      // Gemini restores an unsent composer draft from localStorage when /app
-      // opens. A draft left by an interrupted fill is not a blank chat and
-      // would otherwise block every following DSH turn.
-      if (!await this.driver.composerBlank(adapter.inputSelector)) {
-        options.activity?.emit('conversation.draft-clearing', '检测到 Gemini 残留草稿，正在清空输入框')
-        await this.driver.fill(adapter.inputSelector, '', { signal: options.signal, timeoutMs: 10000 })
-        options.activity?.emit('conversation.draft-cleared', '已清除 Gemini 残留草稿')
-      }
-      if (!await this.waitBlank(site, options)) throw new BridgeError('new-chat-not-ready', 'Gemini 未进入空白会话，未发送消息。')
-      return 'gemini-app'
-    }
     // Verified 2026-11-17: opening the site root does NOT reset the chat (the
     // profile restores the last conversation), while the keyboard shortcut
     // always lands on a blank composer at the top level URL.
@@ -804,7 +784,7 @@ export class ChatSession {
         await this.authGate(await this.driver.state(), this.adapter(site).inputSelector)
         let read
         const expected = new URL(url)
-        const expression = site === 'gemini' ? buildGeminiConversationReadExpression() : buildConversationReadExpression()
+        const expression = buildConversationReadExpression()
         for (let attempt = 0; attempt < 16; attempt++) {
           read = (await this.driver.eval(expression, { signal: options.signal }))?.result
           const actual = new URL(String(read?.url || 'about:blank'))
@@ -818,10 +798,7 @@ export class ChatSession {
         if (!Array.isArray(read?.messages) || !read.messages.length) {
           throw new BridgeError('sync-no-messages', '网页未加载出完整的对话内容，未修改本地会话。')
         }
-        if (site === 'gemini' && read.streaming) {
-          throw new BridgeError('sync-web-busy', '网页正在生成回复，请结束后再同步。')
-        }
-        const replyState = site === 'gemini' ? null : await readReplyState(this.driver, this.adapter(site), options.signal)
+        const replyState = await readReplyState(this.driver, this.adapter(site), options.signal)
         if (replyState?.streaming || replyState?.requestActive) {
           throw new BridgeError('sync-web-busy', '网页正在生成回复，请结束后再同步。')
         }
@@ -874,7 +851,6 @@ export function persistedConversationURL(site, value, root) {
     const url = new URL(String(value || ''))
     const home = new URL(root)
     if (url.origin !== home.origin || url.pathname.replace(/\/$/, '') === home.pathname.replace(/\/$/, '')) return false
-    if (site === 'gemini') return /^\/app\/[A-Za-z0-9_-]+$/.test(url.pathname)
     return /\/c\//.test(url.pathname) && !/\/c\/(?:local-chatgpt|local_)/i.test(decodeURIComponent(url.pathname))
   } catch { return false }
 }

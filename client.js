@@ -108,7 +108,6 @@ const WEB_SITES = [
   { site: 'duckai', label: 'Duck.ai' },
   { site: 'qwen', label: '通义千问' },
   { site: 'dola', label: 'Dola' },
-  { site: 'gemini', label: 'Gemini' },
   { site: 'aistudio', label: 'AI Studio' },
 ]
 const TABS = [

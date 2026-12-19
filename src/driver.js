@@ -475,11 +475,10 @@ export class BrowserDriver {
   async fill(selector, value, options = {}) { const page = await this.currentPage(); const loc = page.locator(selector).filter({ visible: true }).first(); if (options.append) await loc.pressSequentially(String(value), { timeout: options.timeoutMs || 30000 }); else await loc.fill(String(value), { timeout: options.timeoutMs || 30000 }); return { ok: true } }
   async fillLong(selector, value, options = {}) {
     const text = String(value)
-    // Quill's reactive markdown parsing makes Playwright's per-character fill
-    // on long, multi-line prompts extremely slow (DSH sends ~245k characters
-    // of system/tool context to Gemini). Insert such text in one edit inside
-    // the page and verify it landed verbatim; short or mismatched text keeps
-    // using the normal fill path.
+    // Contenteditable editors such as Quill make Playwright's per-character
+    // fill on long, multi-line prompts extremely slow. Insert such text in one
+    // edit inside the page and verify it landed verbatim; short or mismatched
+    // text keeps using the normal fill path.
     if (text.length >= 4000 && !options.append) {
       try {
         const page = await this.currentPage()

@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { WebChatAdapter, deriveTitle, flattenMessages, stripReminders } from '../src/provider.js'
-import { parseReply } from '../src/agent.js'
 import { buildReadExpression } from '../src/adapters.js'
 
 const user = (content) => ({ role: 'user', content })
@@ -13,7 +12,6 @@ const contextMessages = () => [
   { role: 'user', source: { kind: 'time-context' }, content: [{ type: 'text', text: 'Time sampled while preparing turn 1, step 1: 2026-11-17' }] },
 ]
 const tools = [{ name: 'read', description: 'Read a file', parameters: { type: 'object', properties: { path: { type: 'string' } } } }]
-const toolReply = (path) => `<<<TOOL_CALLS>>>${JSON.stringify([{ name: 'read', arguments: { path } }])}<<<END_TOOL_CALLS>>>`
 const textOf = (chunks) => chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')
 
 function fixture(replies = ['ok'], overrides = {}) {
@@ -22,7 +20,7 @@ function fixture(replies = ['ok'], overrides = {}) {
     providerId: 'webbridge-chatgpt',
     displayName: 'ChatGPT',
     modelId: 'chatgpt-web',
-    settings: { providers: {} },
+    settings: { site: 'chatgpt', providers: {} },
     session: {
       async ask(message, options) {
         sent.push({ message, ...options })
@@ -31,7 +29,6 @@ function fixture(replies = ['ok'], overrides = {}) {
         return { reply }
       },
     },
-    parseReply,
     ...overrides,
   })
   return { adapter, sent }
@@ -64,8 +61,7 @@ test('DSH runtime reminders after the user message cannot replace the composer t
   })
   assert.equal(sent[0].message, '用户：Reply exactly: WB_DSH_TEST')
   assert.match(sent[0].attachment.content, /Coding assistant instructions/)
-  assert.match(sent[0].attachment.content, /<<<NEXUS_TOOLS>>>/)
-  assert.doesNotMatch(sent[0].attachment.content, /WB_DSH_TEST|available_skills|Current working directory/)
+  assert.doesNotMatch(sent[0].attachment.content, /NEXUS_TOOLS|TOOL_CALLS|WB_DSH_TEST|available_skills|Current working directory/)
 })
 
 test('DSH reminders do not advance the conversation cursor on subsequent turns', async () => {
@@ -97,26 +93,13 @@ test('initial context history excludes assistant messages as well', async () => 
 })
 
 test('native MCP results recorded for the DSH UI are not echoed back to ChatGPT', async () => {
-  const { adapter, sent } = fixture(['FIRST_ANSWER', 'SECOND_ANSWER'], { settings: { site: 'chatgpt', providers: {} }, parseReply: null })
+  const { adapter, sent } = fixture(['FIRST_ANSWER', 'SECOND_ANSWER'], { settings: { site: 'chatgpt', providers: {} } })
   await collect(adapter, { sessionId: 'native-history', messages: [user('FIRST_QUESTION')] })
   await collect(adapter, { sessionId: 'native-history', messages: [user('FIRST_QUESTION'),
     { role: 'user', source: { kind: 'tool', callId: 'wb_mcp_123_call' }, content: [{ type: 'text', text: 'ALREADY_DELIVERED_MCP_RESULT' }] },
     { role: 'assistant', content: 'FIRST_ANSWER' }, user('SECOND_QUESTION')],
   })
   assert.equal(sent[1].message, '用户：SECOND_QUESTION')
-})
-
-test('DSH tool results still reach the composer when reminders follow them', async () => {
-  const { adapter, sent } = fixture([toolReply('one.txt'), '<<<FINAL>>>file contents received<<<END_FINAL>>>'])
-  const messages = [user('Read one.txt')]
-  const first = await collect(adapter, { sessionId: 'dsh-tool-results', messages: [...messages, ...contextMessages()], tools })
-  const block = first.find((chunk) => chunk.type === 'block-end').block
-  messages.push({ role: 'assistant', content: [block] })
-  messages.push({ role: 'tool', content: [{ type: 'tool-result', name: 'read', result: { text: 'FILE_CONTENTS' } }] })
-  const second = await collect(adapter, { sessionId: 'dsh-tool-results', messages: [...messages, ...contextMessages()], tools })
-  assert.match(sent[1].message, /FILE_CONTENTS/)
-  assert.doesNotMatch(sent[1].message, /Read one.txt|system-reminder/)
-  assert.equal(textOf(second), 'file contents received')
 })
 
 test('a request containing only DSH reminders fails before uploading or sending', async () => {
@@ -188,37 +171,6 @@ test('removing system messages does not drop new user messages', async () => {
   assert.equal(sent[1].message, '用户：新消息一\n\n用户：新消息二')
 })
 
-test('ChatGPT can request tools on successive rounds and then emit a clean final answer', async () => {
-  const { adapter, sent } = fixture([toolReply('one.txt'), toolReply('two.txt'), '<<<FINAL>>>完成<<<END_FINAL>>>'])
-  const messages = [user('读取两个文件')]
-  for (const [index, filename] of ['one.txt', 'two.txt'].entries()) {
-    const chunks = await collect(adapter, { sessionId: 'tools', messages: [...messages], tools })
-    const block = chunks.find((chunk) => chunk.type === 'block-end')?.block
-    assert.equal(block?.type, 'tool-call')
-    assert.equal(block.name, 'read')
-    assert.deepEqual(JSON.parse(block.arguments), { path: filename })
-    assert.deepEqual(chunks.at(-1), { type: 'finish', reason: { kind: 'tool-use' } })
-    messages.push({ role: 'assistant', content: [block] })
-    messages.push({ role: 'tool', content: [{ type: 'tool-result', name: 'read', result: { text: `file ${index + 1}` } }] })
-  }
-  const final = await collect(adapter, { sessionId: 'tools', messages, tools })
-  assert.equal(textOf(final), '完成')
-  assert.deepEqual(final.at(-1), { type: 'finish', reason: { kind: 'stop' } })
-  assert.match(sent[0].attachment.content, /<<<NEXUS_TOOLS>>>/)
-  assert.equal(sent[1].attachment, null)
-  assert.match(sent[1].message, /file 1/)
-  assert.match(sent[2].message, /file 2/)
-})
-
-test('tools first enabled on a later turn are delivered to the web model', async () => {
-  const { adapter, sent } = fixture(['ok', toolReply('later.txt')])
-  await collect(adapter, { sessionId: 'late-tools', messages: [user('你好')] })
-  const chunks = await collect(adapter, { sessionId: 'late-tools', messages: [user('你好'), user('现在读取文件')], tools })
-  const toolContext = `${sent[1].attachment?.content || ''}\n${sent[1].message}`
-  assert.match(toolContext, /<<<NEXUS_TOOLS>>>/)
-  assert.equal(chunks.find((chunk) => chunk.type === 'tool-call-delta')?.name, 'read')
-})
-
 test('failed browser requests preserve their cause and can retry the initial context', async () => {
   const cause = Object.assign(new Error('browser unavailable'), { code: 'driver-timeout' })
   const { adapter, sent } = fixture([cause, 'ok'])
@@ -261,7 +213,7 @@ test('native ChatGPT forwards partial text before the web request finishes', asy
   let finish
   const pending = new Promise(resolve => { finish = resolve })
   const { adapter } = fixture([], {
-    settings: { site: 'chatgpt', providers: {} }, parseReply: null,
+    settings: { site: 'chatgpt', providers: {} },
     session: { async ask(_message, options) { options.onSubmitted(); options.onProgress({ text: 'First' }); return pending } },
   })
   const stream = adapter.generate({ sessionId: 'partial', messages: [user('write')] })
@@ -278,7 +230,7 @@ test('Markdown turning a pending 007. into list item 7. cannot freeze subsequent
   let finish, progress
   const pending = new Promise(resolve => { finish = resolve })
   const { adapter } = fixture([], {
-    settings: { site: 'chatgpt', providers: {} }, parseReply: null,
+    settings: { site: 'chatgpt', providers: {} },
     session: { async ask(_message, options) { progress = options.onProgress; options.onSubmitted(); progress({ text: '6. previous\n\n007.' }); return pending } },
   })
   const stream = adapter.generate({ sessionId: 'hydrating-list', messages: [user('write')] })
@@ -315,7 +267,7 @@ test('bare partial list numbers including 0, 063 and 099 cannot stall the DSH st
 
 test('a stop on the webpage closes the DSH stream as aborted with its partial text', async () => {
   const { adapter } = fixture([], {
-    settings: { site: 'chatgpt', providers: {} }, parseReply: null,
+    settings: { site: 'chatgpt', providers: {} },
     session: { async ask(_message, options) { options.onSubmitted(); options.onProgress({ text: 'Partial answer' }); throw Object.assign(new Error('stopped'), { code: 'web-generation-stopped' }) } },
   })
   const chunks = await collect(adapter, { sessionId: 'web-stop', messages: [user('write')] })
@@ -329,7 +281,7 @@ test('new DSH input interrupts the active request and the next step forwards onl
   let calls = 0
   const sent = []
   const { adapter } = fixture([], {
-    settings: { site: 'chatgpt', providers: {} }, parseReply: null,
+    settings: { site: 'chatgpt', providers: {} },
     toolScope: {
       withSession: (_, operation) => operation(),
       watchUserInput: (_, callback) => { notifyInput = callback; return () => {} },

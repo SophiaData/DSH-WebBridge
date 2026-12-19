@@ -82,30 +82,6 @@ export function flattenMessages(messages) {
   return parts.join('\n\n')
 }
 
-/** Tool definitions the web model may call, rendered compactly (A+ protocol). */
-export function renderTools(tools) {
-  if (!Array.isArray(tools) || tools.length === 0) return ''
-  const compact = tools.map((tool) => ({
-    name: tool.name,
-    description: String(tool.description || '').split('\n')[0].slice(0, 140),
-    parameters: tool.parameters || tool.inputSchema || {},
-  }))
-  return [
-    '【工具调用规则】下面是你此刻唯一可以使用的工具清单：',
-    '<<<NEXUS_TOOLS>>>',
-    JSON.stringify(compact),
-    '<<<END_NEXUS_TOOLS>>>',
-    '',
-    '要调用工具时，你必须只输出下面这种格式，不要加任何解释、不要用 XML、不要用函数语法：',
-    '<<<TOOL_CALLS>>>',
-    '[{"name":"<工具名>","arguments":{"<参数名>":"<参数值>"}}]',
-    '<<<END_TOOL_CALLS>>>',
-    '',
-    '不需要调用工具时，直接用自然语言回答即可，不要添加 <<<FINAL>>>、<<<END_FINAL>>> 之类的外层标记。',
-    '调用工具的回复里不要混入普通文字；普通回答里不要输出工具调用标记。',
-  ].join('\n')
-}
-
 /** Legacy composer filters only; native MCP snapshots bypass these filters. */
 const HARNESS_NOISE = [
   'Time sampled while preparing',
@@ -186,14 +162,13 @@ export function deriveTitle(messages) {
 }
 
 export class WebChatAdapter {
-  constructor({ providerId, displayName, modelId, session, settings, log, parseReply, toolScope, contextStore, contextAvailable, accountTier, modelCatalog, siteAuth, dualReasoning }) {
+  constructor({ providerId, displayName, modelId, session, settings, log, toolScope, contextStore, contextAvailable, accountTier, modelCatalog, siteAuth, dualReasoning }) {
     this.providerId = providerId
     this.displayName = displayName
     this.modelId = modelId
     this.session = session
     this.settings = settings
     this.log = log || (() => {})
-    this.parseReply = parseReply
     this.toolScope = toolScope
     this.contextStore = contextStore
     this.contextAvailable = contextAvailable
@@ -220,7 +195,7 @@ export class WebChatAdapter {
     const key = sessionId || 'default'
     let state = this.sessionState.get(key)
     if (!state) {
-      state = { bootstrapped: false, contextDelivered: false, sentMessages: 0, sentUserKeys: [], toolContext: '', contextReference: null, contextDigest: null }
+      state = { bootstrapped: false, contextDelivered: false, sentMessages: 0, sentUserKeys: [], contextReference: null, contextDigest: null }
       this.sessionState.set(key, state)
     }
     return state
@@ -282,7 +257,7 @@ export class WebChatAdapter {
     this.paidCatalog = choices
     if (choices.length) return [...new Set(choices.map(choice => choice.modelName))].map(name => {
       const first = choices.find(choice => choice.modelName === name)
-      const idKey = this.settings.site === 'gemini' && first?.key ? first.key : paidKey(name)
+      const idKey = paidKey(name)
       return this.modelInfo(provider, `${this.modelId}-${idKey}`, { modelName: name, choice: first, choices: choices.filter(choice => choice.modelName === name) })
     })
     return [
@@ -303,7 +278,7 @@ export class WebChatAdapter {
 
   async selectionFor(model, signal) {
     signal?.throwIfAborted()
-    const prefix = this.settings.site === 'gemini' ? `${this.modelId}-mode-` : `${this.modelId}-paid-`
+    const prefix = `${this.modelId}-paid-`
     if (!String(model || '').startsWith(prefix)) return null
     const catalog = this.modelCatalog ? this.modelCatalog() : Promise.resolve([])
     let aborted
@@ -313,14 +288,8 @@ export class WebChatAdapter {
       if (signal.aborted) aborted()
     })]).finally(() => signal.removeEventListener('abort', aborted)) : await catalog
     const suffix = model.slice(prefix.length)
-    const match = this.settings.site === 'gemini'
-      ? choices.find(choice => choice.key === suffix || `${this.modelId}-${choice.key}` === model)
-      : choices.find(choice => `${this.modelId}-${paidKey(choice.modelName)}` === model || `${this.modelId}-${choice.key}` === model)
+    const match = choices.find(choice => `${this.modelId}-${paidKey(choice.modelName)}` === model || `${this.modelId}-${choice.key}` === model)
     if (!match) throw new BridgeError('model-unavailable', '所选网页模型或思考档位已不可用，请刷新模型列表。')
-    if (this.settings.site === 'gemini') {
-      const levels = Array.isArray(match.reasoning) && match.reasoning.length ? match.reasoning : []
-      return { modelName: match.modelName, choice: match, choices: levels, legacyPower: match.preferred ? (levels.find(level => level.preferred) || levels[0])?.power : undefined }
-    }
     return { modelName: match.modelName, choices: choices.filter(choice => choice.modelName === match.modelName).map(choice => ({ ...choice })), legacyPower: `${this.modelId}-${match.key}` === model ? match.power : undefined }
   }
 
@@ -337,7 +306,6 @@ export class WebChatAdapter {
           defaultEffort: `web-${(levels.find(level => level.power === choice.legacyPower) || levels.find(level => level.preferred) || levels[0]).power}`,
         } }
       })() : {}),
-      ...(this.settings.site === 'gemini' && choice ? { description: `${this.displayName} · ${choice.modelName}` } : {}),
       context: { contextWindow: this.settings.providers?.contextWindow || 32000 },
       inputModalities: ['text', 'image'],
     }
@@ -437,9 +405,7 @@ export class WebChatAdapter {
     }
     const selected = preparedSelection === undefined ? await this.selectionFor(options.model, options.signal) : preparedSelection
     const selectedEffort = selected && (options.reasoningEffort ? selected.choices.find(level => `web-${level.power}` === options.reasoningEffort) : selected.choices.find(level => level.power === selected.legacyPower) || selected.choices.find(level => level.preferred) || selected.choices[0])
-    const webModel = this.settings.site === 'gemini'
-      ? { ...(selected?.choice || {}), power: selectedEffort?.power ?? selected?.legacyPower ?? 0, label: selectedEffort?.label || selected?.choice?.label }
-      : selectedEffort
+    const webModel = selectedEffort
     if (selected && selected.choices?.length && !selectedEffort) throw new BridgeError('reasoning-unavailable', '请选择推理等级，当前网页不支持所选档位。')
     // Native ChatGPT reads the effective DSH input through MCP. The composer
     // carries only the bootstrap reference and new user input. Other routes
@@ -448,31 +414,24 @@ export class WebChatAdapter {
     // input. They can become empty after stripReminders; exclude them before
     // choosing the final message or advancing the incremental history cursor.
     // Flattening also preserves tool results whose messageText() is empty.
-    const nativeMcp = this.settings.site === 'chatgpt' && typeof this.parseReply !== 'function'
+    const nativeMcp = this.settings.site === 'chatgpt'
     const nativeContext = isMainChat && nativeMcp && Boolean(this.contextStore)
     if (nativeContext && this.contextAvailable && !this.contextAvailable()) {
       throw new BridgeError('context-tool-unavailable', '桥接插件尚未暴露 dsh_get_context。请在现有 MCP 工具范围中启用该工具并刷新连接，再重试。')
     }
-    const geminiText = isMainChat && this.settings.site === 'gemini'
     const snapshotMessages = nativeContext ? messages : null
     const userMessages = nativeContext
       ? snapshotMessages.filter(directUserMessage).map(message => this.toolScope?.originalMessage?.(baseSessionId, message) || message)
       : allMessages.filter((message) => message.role !== 'system' && message.role !== 'assistant' &&
       !(nativeMcp && String(message.source?.callId || '').startsWith('wb_mcp_')) &&
       (flattenMessages([message]) || this.toolScope?.hasAttachments?.(baseSessionId, message)))
-    const userKeys = nativeContext || geminiText ? userMessages.map(message => `${message.id || ''}:${digest(message.content)}`) : []
+    const userKeys = nativeContext ? userMessages.map(message => `${message.id || ''}:${digest(message.content)}`) : []
     let delta = state.bootstrapped ? userMessages.slice(state.sentMessages) : userMessages.slice(-1)
-    if ((nativeContext || geminiText) && state.bootstrapped) {
+    if (nativeContext && state.bootstrapped) {
       let common = 0
       while (common < userKeys.length && common < state.sentUserKeys.length && userKeys[common] === state.sentUserKeys[common]) common++
       delta = common === state.sentUserKeys.length ? userMessages.slice(common)
         : userKeys.length && userKeys.at(-1) !== state.sentUserKeys.at(-1) ? userMessages.slice(-1) : []
-    }
-    // A submitted Gemini turn is already visible in the remote conversation.
-    // Do not resubmit it if DSH retries after waiting for the reply failed.
-    if (geminiText && state.bootstrapped && delta.length === 0) {
-      throw new BridgeError('gemini-turn-already-submitted',
-        '本轮 Gemini 消息已经发出，不能自动重发以免重复调用工具。请检查原网页会话，或发送新的明确指令。')
     }
     // Auxiliary tasks need their system instructions and complete input on
     // every request; they do not receive the main chat's context notice.
@@ -486,16 +445,11 @@ export class WebChatAdapter {
       throw new BridgeError('empty-message', `[${this.providerId}] No message text remains after removing DSH context reminders.`)
     }
     const maxChars = Number(this.settings.providers?.maxPromptChars) || 12000
-    if (!geminiText && prompt.length > maxChars) {
+    if (prompt.length > maxChars) {
       const head = prompt.slice(0, Math.floor(maxChars * 0.3))
       const tail = prompt.slice(-Math.floor(maxChars * 0.65))
       prompt = `${head}\n\n[…较早的对话已省略…]\n\n${tail}`
     }
-
-    const tools = (Array.isArray(options.tools) ? options.tools : []).slice(0, Number(this.settings.providers?.maxPromptTools) || 16)
-    const withTools = isMainChat && tools.length > 0 && typeof this.parseReply === 'function'
-    const toolContext = withTools ? renderTools(tools) : ''
-    const updateTools = withTools && toolContext !== state.toolContext
 
     // Preserve the complete request for full recovery, but advance context_id
     // only when injected instructions, environment or tool availability changed.
@@ -546,23 +500,9 @@ export class WebChatAdapter {
     const previousDelivered = Boolean(previousContextReference && this.contextStore.isDelivered(previousContextReference.context_id))
     const contextBase = contextChanged && previousDelivered ? previousContextReference.context_id : null
     let attachment = null
-    // Gemini's composer uses a Quill editor and has no ChatGPT-style context
-    // attachment workflow. Send only the exact tool catalogue and earlier user
-    // turns as text. DSH's own system prompt is written for the harness agent
-    // and can exceed 200k characters; inserting it into Quill freezes the page,
-    // so it never belongs in the web composer.
-    const geminiFullContext = geminiText ? [
-      toolContext,
-      flattenMessages(userMessages.slice(0, -1)),
-    ].filter(Boolean).join('\n\n') : ''
-    const geminiToolUpdate = geminiText && updateTools ? toolContext : ''
-    const composeGemini = background => {
-      return [background ? `【DSH 会话上下文与授权工具】\n${background}` : '', prompt].filter(Boolean).join('\n\n')
-    }
-    if (isMainChat && !nativeContext && !geminiText) {
+    if (isMainChat && !nativeContext) {
       const background = [
         !state.contextDelivered ? flattenMessages(allMessages.filter((message) => message.role === 'system')) : '',
-        updateTools ? toolContext : '',
         !state.contextDelivered ? flattenMessages(userMessages.slice(0, -1)) : '',
       ]
         .filter(Boolean)
@@ -583,11 +523,9 @@ export class WebChatAdapter {
       contextNotice(contextReference, since),
       continuationMessage,
     ].filter(Boolean).join('\n\n')
-    const message = geminiText
-      ? composeGemini(state.contextDelivered ? geminiToolUpdate : geminiFullContext)
-      : contextReference && !this.contextStore.isDelivered(contextReference.context_id)
-        ? contextMessage(contextBase)
-        : continuationMessage
+    const message = contextReference && !this.contextStore.isDelivered(contextReference.context_id)
+      ? contextMessage(contextBase)
+      : continuationMessage
 
     let reply = ''
     let streamedText = ''
@@ -595,7 +533,7 @@ export class WebChatAdapter {
     let streamStarted = false
     let inputInterrupted = false
     const interrupt = new AbortController()
-    const streamWeb = nativeMcp || geminiText
+    const streamWeb = nativeMcp
     const signal = streamWeb && options.signal ? AbortSignal.any([options.signal, interrupt.signal]) : streamWeb ? interrupt.signal : options.signal
     let unwatch
     let submittedState = {}
@@ -603,9 +541,8 @@ export class WebChatAdapter {
       submittedState = { ...submittedState, ...submitted }
       state.bootstrapped = true
       state.sentMessages = userMessages.length
-      if (nativeContext || geminiText) state.sentUserKeys = userKeys
+      if (nativeContext) state.sentUserKeys = userKeys
       if (!nativeContext) state.contextDelivered = !attachment || submittedState.contextAttachmentDelivered !== false
-      if (withTools && state.contextDelivered) state.toolContext = toolContext
     }
     try {
       if (streamWeb && isMainChat) unwatch = this.toolScope?.watchUserInput?.(baseSessionId, () => {
@@ -615,15 +552,7 @@ export class WebChatAdapter {
       let nextText = null
       let wake
       const publish = ({ text }) => {
-        // Gemini's live snapshots are provisional: a high reasoning level shows
-        // a thinking summary ("Calculating ...") that is later replaced by the
-        // real answer, which may be a <<<TOOL_CALLS>>> envelope. Streaming that
-        // interim text as assistant prose would either leak it into DSH or make
-        // the following tool call look like a protocol conflict, so Gemini
-        // answers are sent once the web reply has completed and been parsed.
-        if (geminiText) return
         const progressText = String(text)
-        if (/<<</.test(progressText)) return
         // Do not persist an uninitialized answer as a partial assistant message
         // if the web model ignores bootstrap. Progress snapshots are cumulative;
         // the next update (or final reply) still contains this earlier text.
@@ -661,13 +590,9 @@ export class WebChatAdapter {
             }
           },
         } : {}),
-        ...(geminiText ? { prepareMessage: info => ({
-          text: composeGemini(info.newConversation || info.reset || !state.contextDelivered ? geminiFullContext : geminiToolUpdate),
-        }) } : {}),
         ...(streamWeb ? { onProgress: publish } : {}),
         ...(attachments.length ? { attachments } : {}),
         ...((this.settings.site === 'chatgpt' || this.dualReasoning) && !webModel ? { reasoning: options.model === `${this.modelId}-instant` ? 'off' : 'on' } : this.settings.site === 'chatgpt' && webModel ? { webModel } : {}),
-        ...(geminiText && selected ? { webModel } : {}),
       })
       const operation = this.toolScope && isMainChat ? this.toolScope.withSession(baseSessionId, ask, signal, { contextReference, activity }) : ask()
       let result
@@ -715,28 +640,6 @@ export class WebChatAdapter {
       error.cause = err
       throw error
     } finally { unwatch?.() }
-
-    if (withTools) {
-      const parsed = this.parseReply(reply)
-      if (parsed.kind === 'calls' && parsed.calls.length > 0) {
-        if (geminiText && streamStarted) throw new BridgeError('gemini-tool-protocol-conflict', 'Gemini 已流出正文后又返回工具协议；为避免混合执行，未调用任何工具。')
-        const allowed = new Set(tools.map(tool => tool.name))
-        const denied = parsed.calls.find(call => !allowed.has(call.name))
-        if (denied) throw new BridgeError('tool-not-allowed', `网页模型请求了未授权的工具：${denied.name}。未执行任何工具。`)
-        let index = 0
-        for (const call of parsed.calls) {
-          const id = `wb_${Date.now()}_${index}`
-          const args = JSON.stringify(call.arguments || {})
-          yield { type: 'block-start', index, blockType: 'tool-call' }
-          yield { type: 'tool-call-delta', index, id, name: call.name, argumentsDelta: args }
-          yield { type: 'block-end', index, block: { type: 'tool-call', id, name: call.name, arguments: args } }
-          index += 1
-        }
-        yield { type: 'finish', reason: { kind: 'tool-use' } }
-        return
-      }
-      if (parsed.kind === 'final') reply = parsed.text
-    }
 
     if (!streamStarted) yield { type: 'block-start', index: 0, blockType: 'text' }
     {
