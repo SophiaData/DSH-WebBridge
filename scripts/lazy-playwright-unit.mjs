@@ -8,16 +8,17 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 test('plugin entry imports without loading playwright-core', () => {
   const indexUrl = pathToFileURL(join(root, 'index.js')).href
+  const hook = `
+export async function resolve(specifier, context, nextResolve) {
+  if (specifier === 'playwright-core' || specifier.startsWith('playwright-core/')) {
+    throw new Error('EAGER_PLAYWRIGHT_IMPORT')
+  }
+  return nextResolve(specifier, context)
+}
+`
   const probe = `
-import { registerHooks } from 'node:module'
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === 'playwright-core' || specifier.startsWith('playwright-core/')) {
-      return { url: 'data:text/javascript,' + encodeURIComponent('throw new Error("EAGER_PLAYWRIGHT_IMPORT")'), shortCircuit: true }
-    }
-    return nextResolve(specifier, context)
-  },
-})
+import { register } from 'node:module'
+register('data:text/javascript,' + encodeURIComponent(${JSON.stringify(hook)}), import.meta.url)
 const mod = await import(${JSON.stringify(indexUrl)})
 if (typeof mod.apply !== 'function') throw new Error('plugin apply missing')
 console.log('ENTRY_IMPORTED')
