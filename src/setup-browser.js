@@ -15,7 +15,7 @@ const SITE_HOSTS = {
   deepseek: ['deepseek.com'], kimi: ['kimi.com', 'kimi.moonshot.cn', 'kimi.ai'],
   doubao: ['doubao.com'], duckai: ['duck.ai', 'duckduckgo.com'],
   qwen: ['qwen.ai', 'tongyi.aliyun.com'], dola: ['dola.com'],
-  gemini: ['gemini.google.com'], aistudio: ['aistudio.google.com'],
+  aistudio: ['aistudio.google.com'],
 }
 
 /** Manual sign-in and account observation through WebBridge's native browser. Every web resource is created by the person; nothing is auto-provisioned. */
@@ -25,7 +25,7 @@ export class SetupBrowser {
     this.controls = new SetupControls(driver)
     this.stage = text => { this.currentStage = text; stage(text) }
     this.path = join(settings.stateDir, 'setup.json'); this.saved = {}
-    this.auth = { chatgpt: 'unknown', console: 'unknown', bigmodel: 'unknown', chatglm: 'unknown', zai: 'unknown', deepseek: 'unknown', kimi: 'unknown', doubao: 'unknown', duckai: 'unknown', qwen: 'unknown', dola: 'unknown', gemini: 'unknown', aistudio: 'unknown' }
+    this.auth = { chatgpt: 'unknown', console: 'unknown', bigmodel: 'unknown', chatglm: 'unknown', zai: 'unknown', deepseek: 'unknown', kimi: 'unknown', doubao: 'unknown', duckai: 'unknown', qwen: 'unknown', dola: 'unknown', aistudio: 'unknown' }
     // Set by the host after login status flips, so model menus can refresh.
     this.onAuthChanged = null
   }

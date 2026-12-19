@@ -286,17 +286,16 @@ test('auxiliary and title requests do not publish or modify main-session context
 
 test('compatibility TXT quota skip is not mistaken for completed context delivery', async () => {
   const { adapter, sent } = fixture({
-    adapter: { settings: { site: 'chatgpt', providers: {} }, parseReply: text => ({ kind: 'final', text }) },
+    adapter: { settings: { site: 'bigmodel', providers: {} } },
     steps: [{ contextAttachmentDelivered: false }, { contextAttachmentDelivered: true }],
   })
   const system = { role: 'system', content: '保留系统规则' }
   const tools = [{ name: 'read', description: 'Read a file', parameters: { file_path: { type: 'string' } } }]
   await collect(adapter, { sessionId: 'legacy', messages: [system, user('first', '第一句')], tools })
   assert.equal(adapter.sessionState.get('legacy').contextDelivered, false)
-  assert.equal(adapter.sessionState.get('legacy').toolContext, '')
   await collect(adapter, { sessionId: 'legacy', messages: [system, user('first', '第一句'), user('second', '第二句')], tools })
   assert.match(sent[0].attachment.content, /保留系统规则/)
   assert.match(sent[1].attachment.content, /保留系统规则/)
-  assert.match(sent[1].attachment.content, /<<<NEXUS_TOOLS>>>/)
+  assert.doesNotMatch(sent[1].attachment.content, /NEXUS_TOOLS|TOOL_CALLS/)
   assert.equal(adapter.sessionState.get('legacy').contextDelivered, true)
 })

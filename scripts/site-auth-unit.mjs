@@ -32,22 +32,22 @@ test('a site that is not signed in keeps out of the model menu', async () => {
   assert.equal(models[0].provider, 'webbridge-bigmodel')
 })
 
-test('restored Gemini login state is surfaced after setup initialization', async () => {
-  const auth = { gemini: 'unknown' }
+test('恢复的站点登录状态在 setup 初始化后触发刷新', async () => {
+  const auth = { bigmodel: 'unknown' }
   const events = []
   let providersReady = false
   let setupReady = false
   const refresh = () => {
     if (!providersReady || !setupReady) return
-    for (const site of ['chatgpt', 'gemini']) events.push(`webbridge-${site}`)
+    for (const site of ['chatgpt', 'bigmodel']) events.push(`webbridge-${site}`)
   }
-  const restoreSetup = async () => { auth.gemini = 'ready'; setupReady = true; refresh() }
+  const restoreSetup = async () => { auth.bigmodel = 'ready'; setupReady = true; refresh() }
   providersReady = true
   refresh()
   assert.deepEqual(events, [])
   await restoreSetup()
-  assert.equal(auth.gemini, 'ready')
-  assert.deepEqual(events, ['webbridge-chatgpt', 'webbridge-gemini'])
+  assert.equal(auth.bigmodel, 'ready')
+  assert.deepEqual(events, ['webbridge-chatgpt', 'webbridge-bigmodel'])
 })
 
 test('chatgpt keeps its own observe flow and ignores the site gate', async () => {
@@ -94,7 +94,7 @@ test('web-site matching and the login probe expression are site-specific', async
   assert.equal(browser.webSiteMatches('qwen', 'https://chat.qwen.ai/'), true)
   assert.equal(browser.webSiteMatches('qwen', 'https://tongyi.aliyun.com/qianwen/'), true)
   assert.equal(browser.webSiteMatches('duckai', 'https://duckduckgo.com/?q=DuckDuckGo+AI+Chat'), true)
-  assert.equal(browser.webSiteMatches('gemini', 'https://gemini.google.com/app'), true)
+  assert.equal(browser.webSiteMatches('gemini', 'https://gemini.google.com/app'), false)
   assert.equal(browser.webSiteMatches('aistudio', 'https://aistudio.google.com/prompts/new_chat'), true)
   assert.equal(browser.webSiteMatches('deepseek', 'https://chatglm.cn/'), false)
   const expression = browser.siteStatusExpression('bigmodel')

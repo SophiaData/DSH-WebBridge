@@ -25,8 +25,6 @@ export const DEFAULTS = {
 
   /** Reply completion detection. Zero waits until the reply finishes or is stopped. */
   replyTimeoutMs: 0,
-  /** Bounded Gemini DOM reply detection, even when ChatGPT waits indefinitely. */
-  geminiReplyTimeoutMs: 600000,
   pollIntervalMs: 250,
   stableSamples: 3,
   /** How long a single browser command may take before it is killed. */
@@ -50,11 +48,10 @@ export const DEFAULTS = {
     contextWindow: 1000000,
   },
 
-  /** Visible sites: ChatGPT uses native MCP; Gemini uses the text
-   *  tool protocol and must pass login plus live-page acceptance. Other site
-   *  presets remain opt-in through this array. */
+  /** Visible sites: ChatGPT is the default route. Other site presets remain
+   *  opt-in through this array. */
   sites: {
-    visible: ['chatgpt', 'gemini'],
+    visible: ['chatgpt'],
   },
 
   tunnel: {
@@ -256,23 +253,6 @@ export const SITE_PRESETS = {
       matchReplyToUserTurn: false,
       verified: false,
       notes: 'Selectors ported from WebAgent 1.3.2 dola adapter; needs network access to dola.com.',
-    },
-    newChatSelector: '',
-    readTitle: false,
-  },
-  gemini: {
-    label: 'Gemini',
-    url: 'https://gemini.google.com/app',
-    adapter: {
-      inputSelector: 'div.ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"], rich-textarea .ql-editor[contenteditable="true"], rich-textarea [role="textbox"][contenteditable="true"], .input-area [role="textbox"][contenteditable="true"], div[contenteditable="true"][role="textbox"]',
-      sendSelector: 'button.send-button, button[aria-label="发送"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="发送消息"], button[aria-label="Send prompt"], button[data-testid="send-button"], button[data-test-id="send-button"]',
-      messageSelector: 'model-response',
-      streamingSelector: 'button.stop-button, button[aria-label="Stop response"], button[aria-label="停止回答"], button[aria-label="停止"]',
-      stripPrompt: false,
-      requireCountGrowth: false,
-      matchReplyToUserTurn: false,
-      verified: false,
-      notes: 'Selectors ported from WebAgent gemini-adapter.js; needs network access to Google.',
     },
     newChatSelector: '',
     readTitle: false,

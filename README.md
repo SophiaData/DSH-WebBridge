@@ -2,7 +2,7 @@
 
 DSH-WebBridge 是一个 **DSH 网页模型桥接插件**。
 
-它通过受控的 Chrome 浏览器连接已登录的 ChatGPT 网页会话，让 DSH 可以使用网页模型；ChatGPT 使用原生 MCP 桥接。Gemini 在本机已改走官方 Connected Apps MCP，旧网页文本工具兼容通道已停用（见下文「Gemini 官方 Connected Apps MCP」）。
+它通过受控的 Chrome 浏览器连接已登录的 ChatGPT 网页会话，让 DSH 可以使用网页模型；ChatGPT 使用原生 MCP 桥接。Gemini 不再作为本插件的网页模型；本机改由 Gemini 官方 Connected Apps MCP 连接独立只读网关（见下文）。
 
 示例：
 
@@ -13,7 +13,6 @@ WebBridge 负责浏览器会话、网页消息同步、附件传递、上下文�
 ## 核心能力
 
 - **ChatGPT 网页模型接入**：使用已登录的 ChatGPT 网页会话作为 DSH 的模型入口。
-- **Gemini 网页模型接入（遗留，本机已停用）**：保留独立的 DSH Provider、网页会话恢复和受控文本工具调用代码用于回滚；本机不再注册该 Provider。
 - **浏览器会话管理**：每个 DSH 会话使用独立的 Chrome Page。
 - **实时回复同步**：网页生成过程中持续把正文同步回 DSH。
 - **上下文同步**：通过 `dsh_get_context` 获取 DSH 的完整或增量上下文。
@@ -90,13 +89,13 @@ macOS 桌面版也可以使用安装包自带的 DSH runtime：
 
 完整步骤和权限说明见 [ChatGPT 网页版设置](docs/CHATGPT-SETUP.md) 和 [如何获取渠道与 API Key](docs/CHANNEL-AND-API-KEY.md)。
 
-## Gemini 官方 Connected Apps MCP（本机已切换）
+## Gemini：官方 Connected Apps MCP（独立只读网关）
 
-本机 Gemini 不再通过 WebBridge 的 DOM + `<<<TOOL_CALLS>>>` 文本协议使用 DSH 工具。DSH desktop profile 的 `dsh-webbridge.config.sites.visible` 已收窄为 `[chatgpt]`，不再注册 `webbridge-gemini`，ChatGPT 路由保留。该变更需要 DSH 重载或重启后按新配置重新注册 Provider。
+Gemini 不再作为 WebBridge 的网页模型 Provider，也不通过 DOM 或 `<<<TOOL_CALLS>>>` 文本协议调用 DSH 工具。旧 Gemini Provider、文本协议解析、DOM 适配、模型目录、专用测试和说明已从仓库删除；`sites.visible` 默认仅 `[chatgpt]`，`webbridge-gemini` 不再注册，ChatGPT 路由保留。
 
-Gemini 桌面客户端通过「关联应用 → 自定义 MCP」连接本机的独立只读网关 `DWM-GeminiMCP`（local-mcp-go）。网关只暴露 `list_directory`、`read_file`、`search_files`，授权根为 `E:\DSH-WebBridge`；真实 Gemini 的 `read_file` 调用已验收。安装、授权地址文件、工具白名单和验收命令见 `E:\local-services\gemini-mcp\README.md`。
+本机 Gemini 桌面客户端通过「关联应用 → 自定义 MCP」连接独立只读网关 `DWM-GeminiMCP`（local-mcp-go）。网关只暴露 `list_directory`、`read_file`、`search_files`，授权根为 `E:\DSH-WebBridge`；真实 `read_file` 调用已验收。安装、授权地址文件、工具白名单与验收命令见 `E:\local-services\gemini-mcp\README.md`。
 
-当前是 Cloudflare Quick Tunnel + URL `secret-key` 的临时 HTTPS 档位，尚未启用固定域名和 OAuth 2.1；网关重启后地址会改变，需要重新添加。旧网页 Provider 的说明仅作遗留代码参考，见 [Gemini 网页版 Provider](docs/GEMINI-WEB.md)。
+当前是 Cloudflare Quick Tunnel + URL `secret-key` 的临时 HTTPS 档位，尚未启用固定域名和 OAuth 2.1；网关重启后地址会改变，需要重新添加。`third_party/webagent` 是独立的可选第三方扩展，不属于本插件的 Gemini Provider。
 
 ## 浏览器模式
 
@@ -120,7 +119,7 @@ WebBridge 默认使用无头模式。
 3. 点按钮后依次框选：输入框、发送键、回复区、停止键（最后一个可不画），画错点框右上角 ×；
 4. `webbridge_adapter site=<site> annotate=read save=true`，框内元素会被解析成唯一 CSS 选择器并保存到 `~/.dsh/webbridge/adapters/<site>.json`，立即生效。
 
-标注的网格投票与唯一选择器逻辑借自 browser-operator 的同名功能，不需要在 Chrome 里安装任何扩展。当前默认展示 ChatGPT 和 Gemini 站点（`sites.visible` 配置），其他站点仍需手动启用。
+标注的网格投票与唯一选择器逻辑借自 browser-operator 的同名功能，不需要在 Chrome 里安装任何扩展。当前默认只展示 ChatGPT（`sites.visible` 配置），其他站点仍需手动启用。
 
 ## 发布包
 

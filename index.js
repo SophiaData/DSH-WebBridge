@@ -21,7 +21,6 @@ import { runAgentLoop, createMetaTools } from './src/agent.js'
 import { writeActivation } from './src/activation.js'
 import { createToolScope } from './src/dsh.js'
 import { WebChatAdapter } from './src/provider.js'
-import { parseGeminiReply } from './src/gemini-protocol.js'
 import { WebBridgeSetup, mountSetupService } from './src/setup.js'
 import { createModelSources, modelSourceFor } from './src/models/index.js'
 import { planConversationSync, appendMissingWebTurns } from './src/conversation-sync.js'
@@ -150,7 +149,6 @@ export function apply(ctx, config = {}) {
   // Channel strategies: the core never branches on a site name, it dispatches
   // through the registry (src/models/README.md is the contract).
   const modelSources = createModelSources({ settings, driver, log, emit: id => ctx.emit('llm/models-updated', id) })
-  modelSources.gemini?.load?.().catch(error => log(`[webbridge:models] gemini cache load failed: ${error.message}`))
   const models = modelSources.chatgpt
   const session = new ChatSession({ settings, driver, log, modelControl: models })
   const ops = createOps({ settings, driver, session, log })
@@ -422,18 +420,17 @@ export function apply(ctx, config = {}) {
     ctx.inject(['llm'], (scoped) => {
       const visible = visibleSites(settings)
       const routes = [
-        { id: 'webbridge-chatgpt', name: 'WebBridge · ChatGPT', site: 'chatgpt', modelId: 'chatgpt-web', withTools: false },
-        { id: 'webbridge-bigmodel', name: 'WebBridge · 智谱体验中心 (GLM-5.3)', site: 'bigmodel', modelId: 'bigmodel-web', withTools: false },
-        { id: 'webbridge-chatglm', name: 'WebBridge · 智谱清言', site: 'chatglm', modelId: 'chatglm-web', withTools: false },
-        { id: 'webbridge-zai', name: 'WebBridge · Z.ai', site: 'zai', modelId: 'zai-web', withTools: false },
-        { id: 'webbridge-deepseek', name: 'WebBridge · DeepSeek', site: 'deepseek', modelId: 'deepseek-web', withTools: false },
-        { id: 'webbridge-kimi', name: 'WebBridge · Kimi', site: 'kimi', modelId: 'kimi-web', withTools: false },
-        { id: 'webbridge-doubao', name: 'WebBridge · 豆包', site: 'doubao', modelId: 'doubao-web', withTools: false },
-        { id: 'webbridge-duckai', name: 'WebBridge · Duck.ai', site: 'duckai', modelId: 'duckai-web', withTools: false },
-        { id: 'webbridge-qwen', name: 'WebBridge · 通义千问', site: 'qwen', modelId: 'qwen-web', withTools: false },
-        { id: 'webbridge-dola', name: 'WebBridge · Dola', site: 'dola', modelId: 'dola-web', withTools: false },
-        { id: 'webbridge-gemini', name: 'WebBridge · Gemini', site: 'gemini', modelId: 'gemini-web', withTools: true },
-        { id: 'webbridge-aistudio', name: 'WebBridge · AI Studio', site: 'aistudio', modelId: 'aistudio-web', withTools: false },
+        { id: 'webbridge-chatgpt', name: 'WebBridge · ChatGPT', site: 'chatgpt', modelId: 'chatgpt-web' },
+        { id: 'webbridge-bigmodel', name: 'WebBridge · 智谱体验中心 (GLM-5.3)', site: 'bigmodel', modelId: 'bigmodel-web' },
+        { id: 'webbridge-chatglm', name: 'WebBridge · 智谱清言', site: 'chatglm', modelId: 'chatglm-web' },
+        { id: 'webbridge-zai', name: 'WebBridge · Z.ai', site: 'zai', modelId: 'zai-web' },
+        { id: 'webbridge-deepseek', name: 'WebBridge · DeepSeek', site: 'deepseek', modelId: 'deepseek-web' },
+        { id: 'webbridge-kimi', name: 'WebBridge · Kimi', site: 'kimi', modelId: 'kimi-web' },
+        { id: 'webbridge-doubao', name: 'WebBridge · 豆包', site: 'doubao', modelId: 'doubao-web' },
+        { id: 'webbridge-duckai', name: 'WebBridge · Duck.ai', site: 'duckai', modelId: 'duckai-web' },
+        { id: 'webbridge-qwen', name: 'WebBridge · 通义千问', site: 'qwen', modelId: 'qwen-web' },
+        { id: 'webbridge-dola', name: 'WebBridge · Dola', site: 'dola', modelId: 'dola-web' },
+        { id: 'webbridge-aistudio', name: 'WebBridge · AI Studio', site: 'aistudio', modelId: 'aistudio-web' },
       ].filter(route => visible.includes(route.site))
       const registered = []
       const errors = []
@@ -450,7 +447,6 @@ export function apply(ctx, config = {}) {
             session: routeSession,
             settings: routeSettings,
             log,
-            parseReply: route.site === 'gemini' ? parseGeminiReply : null,
             toolScope,
             contextStore,
             contextAvailable: () => bridge.catalog().some(tool => tool.name === CONTEXT_TOOL_NAME),
@@ -464,7 +460,7 @@ export function apply(ctx, config = {}) {
           })
           const handle = scoped.llm.registerAdapter([route.id], adapter)
           adapters.add(adapter)
-          registered.push({ id: route.id, model: route.modelId, name: route.name, withTools: route.withTools })
+          registered.push({ id: route.id, model: route.modelId, name: route.name })
           log(`[webbridge] provider registered: ${route.id} (${route.name})`)
           // Keep the handle so a future config change can replace the route.
           providers.set(route.id, handle)

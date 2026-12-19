@@ -103,7 +103,6 @@ async function main() {
 
   const driver = new BrowserDriver(settings, log)
   const modelSources = createModelSources({ settings, driver, log, emit: () => {} })
-  modelSources.gemini?.load?.().catch((error) => log(`[models] gemini cache load failed: ${error.message}`))
   const session = new ChatSession({ settings, driver, log, modelControl: modelSources.chatgpt })
   const ops = createOps({ settings, driver, session, log })
   ops.models = async (args = {}) => {
