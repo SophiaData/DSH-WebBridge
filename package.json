@@ -3,6 +3,10 @@
   "version": "0.3.19",
   "license": "AGPL-3.0-only",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SophiaData/DSH-WebBridge.git"
+  },
   "scripts": {
     "build:client": "node scripts/build-client.mjs",
     "test:browser": "node --test scripts/browser-driver-smoke.mjs scripts/setup-controls-browser.mjs scripts/paid-models-browser.mjs",
