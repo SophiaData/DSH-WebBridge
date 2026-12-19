@@ -1,5 +1,7 @@
 # Gemini 网页版 Provider（兼容通道）
 
+> **本机已停用此通道。** DSH desktop profile 的 `dsh-webbridge.config.sites.visible` 为 `[chatgpt]`，不再注册 `webbridge-gemini`；Gemini 改走官方 Connected Apps MCP 与本机 `DWM-GeminiMCP` 网关。部署与当前限制见 `E:\local-services\gemini-mcp\README.md`。以下保留为遗留代码和回滚参考。
+
 此功能把登录后的 `https://gemini.google.com/app` 网页作为 DSH WebBridge 的模型 Provider。它与 ChatGPT 现有原生 MCP/Tunnel 通道彼此隔离。
 
 ## 当前交付范围
@@ -33,15 +35,17 @@
 
 默认工具 Schema 最多传递本轮前 16 个（可通过 Provider 配置调整）；上下文总长默认最多 32000 字符，超过时显式报错而非截断工具参数。因 Gemini 网页没有通用的原生上下文工具，本方案会把部分上下文与工具结果发送给 Google，必须避免发送敏感文件或密钥。
 
-## 官方 Gemini Connected Apps 原生 MCP：尚未实现
+## 官方 Gemini Connected Apps 原生 MCP：本机已改用独立网关
 
-本 PR **不是** Google Connected Apps 集成。Google 提供自定义 MCP App 连接功能，但要求符合条件的账号与受支持地区，并有服务端要求。官方文档：
+本仓库的 Gemini 网页 Provider **不是** Google Connected Apps 原生 MCP，且本机已停用该 Provider。官方通道由独立 `local-mcp-go` 网关 `DWM-GeminiMCP` 提供，经 Cloudflare Quick Tunnel 暴露 HTTPS，在 Gemini 桌面客户端以「关联应用 → 自定义」接入。它只读暴露 `list_directory`、`read_file`、`search_files`，根为 `E:\DSH-WebBridge`，`tools/list` 与执行入口均有白名单。真实 `read_file` 调用已通过 Gemini 客户端验收。部署见 `E:\local-services\gemini-mcp\README.md`。
+
+固定 HTTPS 域名和 OAuth 2.1 尚未启用；当前是 URL 查询参数 `secret-key` 授权的临时档位，网关重启后域名会变化。现有本地 `127.0.0.1:17877/mcp` 或 OpenAI Secure Tunnel 的可连接状态不等于 Google 官方接入。官方文档：
 
 - [Google Gemini 自定义 Connected Apps](https://support.google.com/gemini/answer/17209137)
 - [Connected Apps MCP 服务器规范](https://developers.google.com/connected-apps/mcp/server-optimization)
 - [Gemini Developer Mode 验收](https://developers.google.com/connected-apps/mcp/dev-mode/usage)
 
-后续若实现官方 MCP 通道，需要独立完成并验收：公网 HTTPS MCP 终端、OAuth 客户端/令牌安全、Google 支持的 MCP 协议版本（当前文档指定 `2025-11-25`）、最小工具白名单、Session/上下文绑定、审计、故障与重试策略。不能把现有本地 `127.0.0.1:17877/mcp` 或 OpenAI Secure Tunnel 的可连接状态视为 Google 已能连接。
+正式档位还需完成固定域名 HTTPS、OAuth 客户端/令牌安全与撤销、Google 支持的 MCP 协议版本（`2025-11-25`）、Session/上下文绑定、审计、故障与重试验收。上述要求针对独立网关，不是给本仓库的网页 Provider 补配置。
 
 ## 验证范围与待验收项
 
