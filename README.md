@@ -2,7 +2,7 @@
 
 DSH-WebBridge 是一个 **DSH 网页模型桥接插件**。
 
-它通过受控的 Chrome 浏览器连接已登录的 ChatGPT 或 Gemini 网页会话，让 DSH 可以使用网页模型。ChatGPT 使用原生 MCP 桥接；Gemini 当前使用受约束的文本工具兼容协议。
+它通过受控的 Chrome 浏览器连接已登录的 ChatGPT 网页会话，让 DSH 可以使用网页模型；ChatGPT 使用原生 MCP 桥接。Gemini 在本机已改走官方 Connected Apps MCP，旧网页文本工具兼容通道已停用（见下文「Gemini 官方 Connected Apps MCP」）。
 
 示例：
 
@@ -13,7 +13,7 @@ WebBridge 负责浏览器会话、网页消息同步、附件传递、上下文�
 ## 核心能力
 
 - **ChatGPT 网页模型接入**：使用已登录的 ChatGPT 网页会话作为 DSH 的模型入口。
-- **Gemini 网页模型接入（预览）**：提供独立的 DSH Provider、网页会话恢复和受控文本工具调用；真实 Google 账号尚未完成端到端验收。
+- **Gemini 网页模型接入（遗留，本机已停用）**：保留独立的 DSH Provider、网页会话恢复和受控文本工具调用代码用于回滚；本机不再注册该 Provider。
 - **浏览器会话管理**：每个 DSH 会话使用独立的 Chrome Page。
 - **实时回复同步**：网页生成过程中持续把正文同步回 DSH。
 - **上下文同步**：通过 `dsh_get_context` 获取 DSH 的完整或增量上下文。
@@ -90,11 +90,13 @@ macOS 桌面版也可以使用安装包自带的 DSH runtime：
 
 完整步骤和权限说明见 [ChatGPT 网页版设置](docs/CHATGPT-SETUP.md) 和 [如何获取渠道与 API Key](docs/CHANNEL-AND-API-KEY.md)。
 
-## Gemini 网页版（兼容通道）
+## Gemini 官方 Connected Apps MCP（本机已切换）
 
-默认展示 ChatGPT 与 Gemini 两个站点，Gemini 登录状态为 `ready` 后才出现在 DSH 模型选择器。登录 Google 账号必须由用户本人完成，无需把 Google Cookie 或口令提供给模型。
+本机 Gemini 不再通过 WebBridge 的 DOM + `<<<TOOL_CALLS>>>` 文本协议使用 DSH 工具。DSH desktop profile 的 `dsh-webbridge.config.sites.visible` 已收窄为 `[chatgpt]`，不再注册 `webbridge-gemini`，ChatGPT 路由保留。该变更需要 DSH 重载或重启后按新配置重新注册 Provider。
 
-Gemini 当前依靠网页 DOM 与严格文本工具协议工作，**不是** Google Connected Apps 原生 MCP；动态模型和思考档位选择、Gemini 文件上传仍需真实网页验收，勿直接用于生产写入。配置、权限边界及验收步骤见 [Gemini 网页版 Provider](docs/GEMINI-WEB.md)。
+Gemini 桌面客户端通过「关联应用 → 自定义 MCP」连接本机的独立只读网关 `DWM-GeminiMCP`（local-mcp-go）。网关只暴露 `list_directory`、`read_file`、`search_files`，授权根为 `E:\DSH-WebBridge`；真实 Gemini 的 `read_file` 调用已验收。安装、授权地址文件、工具白名单和验收命令见 `E:\local-services\gemini-mcp\README.md`。
+
+当前是 Cloudflare Quick Tunnel + URL `secret-key` 的临时 HTTPS 档位，尚未启用固定域名和 OAuth 2.1；网关重启后地址会改变，需要重新添加。旧网页 Provider 的说明仅作遗留代码参考，见 [Gemini 网页版 Provider](docs/GEMINI-WEB.md)。
 
 ## 浏览器模式
 
